@@ -70,4 +70,16 @@ const getCourseById = async (req, res) => {
   }
 };
 
-module.exports = { createCourse, getCourses, getCourseById };
+// Admin: list all courses, including closed ones
+const getAllCoursesAdmin = async (req, res) => {
+  try {
+    const courses = await Course.find().sort({ createdAt: -1 });
+    res.json({ count: courses.length, courses });
+  } catch (error) {
+    console.error("Get all courses error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+
+module.exports = { createCourse, getCourses, getCourseById, getAllCoursesAdmin };
