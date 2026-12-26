@@ -8,7 +8,8 @@
     "start": "node src/index.js",
     "seed": "node src/seed.js",
     "seed:demo": "node src/seedDemo.js",
-    "seed:demo:clear": "node src/seedDemo.js --clear"
+    "seed:demo:clear": "node src/seedDemo.js --clear",
+    "backfill": "node src/backfillStudentIds.js"
   },
   "keywords": [],
   "author": "",
