@@ -1,7 +1,7 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
-
+const generateStudentId = require("../utils/generateStudentId");
 const signUp = async (req, res) => {
   try {
     const { name, email, phone, guardianPhone, password } = req.body || {};
@@ -35,6 +35,7 @@ const signUp = async (req, res) => {
       phone,
       guardianPhone,
       password: hashedPassword,
+      studentId: await generateStudentId(),
     });
 
     res.status(201).json({
@@ -56,7 +57,7 @@ const signUp = async (req, res) => {
     if (error.name === "ValidationError") {
       return res.status(400).json({ message: error.message });
     }
-    console.error("Sign-up error:", error);
+
     res.status(500).json({ message: "Something went wrong" });
   }
 };

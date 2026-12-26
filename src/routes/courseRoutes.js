@@ -3,6 +3,7 @@ const {
   createCourse,
   getCourses,
   getCourseById,
+  getAllCoursesAdmin,
 } = require("../controllers/courseController");
 const { protect, authorize } = require("../middleware/authMiddleware");
 

@@ -132,7 +132,7 @@ const getExamAttempts = async (req, res) => {
     if (req.query.needsReview === "true") filter.needsReview = true;
 
     const attempts = await Attempt.find(filter)
-      .populate("student", "name phone email")
+      .populate("student", "name phone email studentId")
       .sort({ score: -1 })
       .select("student score totalMarks needsReview submittedAt");
 
@@ -163,7 +163,7 @@ const reviewAttempt = async (req, res) => {
 
     const attempt = await Attempt.findById(attemptId).populate(
       "student",
-      "name phone email"
+      "name phone email studentId"
     );
     if (!attempt) {
       return res.status(404).json({ message: "Attempt not found" });

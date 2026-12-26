@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-    "seed": "node src/seed.js"
+    "seed": "node src/seed.js",
+    "seed:demo": "node src/seedDemo.js",
+    "seed:demo:clear": "node src/seedDemo.js --clear"
   },
   "keywords": [],
   "author": "",

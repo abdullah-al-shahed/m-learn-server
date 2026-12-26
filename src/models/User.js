@@ -41,8 +41,14 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    studentId: {
+      type: String,
+      unique: true,
+      sparse: true, // admins have no student ID, so empty values are allowed
+      trim: true,
+    },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 module.exports = mongoose.model("User", userSchema);
