@@ -20,12 +20,15 @@ app.get("/", (req, res) => {
 app.use("/api/auth", require("./routes/authRoutes"));
 app.use("/api/courses", require("./routes/courseRoutes"));
 app.use("/api/courses/:courseId/lessons", require("./routes/lessonRoutes"));
+app.use("/api/courses", require("./routes/courseManageRoutes"));
+app.use("/api/lessons", require("./routes/lessonManageRoutes"));
 app.use("/api/enrollments", require("./routes/enrollmentRoutes"));
 app.use("/api/exams", require("./routes/examRoutes"));
 app.use("/api/exams/:examId/questions", require("./routes/questionRoutes"));
 app.use("/api/attempts", require("./routes/attemptRoutes"));
 app.use("/api/track", require("./routes/trackRoutes"));
 app.use("/api/admin", require("./routes/statsRoutes"));
+
 
 const { finalizeExpiredAttempts } = require("./controllers/attemptController");
 
