@@ -8,24 +8,35 @@ const toDate = (value) => {
   return isNaN(date.getTime()) ? null : date;
 };
 
-// Admin: create an exam (unpublished by default)
+// Admin: create an exam (unpublished by default).
+// It belongs to a course, or has its own name typed in (courseName).
 const createExam = async (req, res) => {
   try {
-    const { title, course, startAt, endAt, durationMin, passMarks, attemptLimit } =
+    const { title, course, courseName, startAt, endAt, durationMin, passMarks, attemptLimit } =
       req.body || {};
 
-    if (!title || !course || !startAt || !endAt || !durationMin) {
+    if (!title || !startAt || !endAt || !durationMin) {
       return res.status(400).json({
-        message: "Title, course, startAt, endAt and durationMin are required",
+        message: "Title, startAt, endAt and durationMin are required",
       });
     }
 
-    const courseId = String(course);
-    if (
-      !mongoose.isValidObjectId(courseId) ||
-      !(await Course.exists({ _id: courseId }))
-    ) {
-      return res.status(404).json({ message: "Course not found" });
+    const label = typeof courseName === "string" ? courseName.trim() : "";
+    if (!course && !label) {
+      return res.status(400).json({
+        message: "Choose a course or type a name for this exam",
+      });
+    }
+
+    let courseId = null;
+    if (course) {
+      courseId = String(course);
+      if (
+        !mongoose.isValidObjectId(courseId) ||
+        !(await Course.exists({ _id: courseId }))
+      ) {
+        return res.status(404).json({ message: "Course not found" });
+      }
     }
 
     const start = toDate(startAt);
@@ -42,6 +53,8 @@ const createExam = async (req, res) => {
     const exam = await Exam.create({
       title,
       course: courseId,
+      // a chosen course wins; the typed name is only used without one
+      courseName: courseId ? undefined : label,
       startAt: start,
       endAt: end,
       durationMin,
@@ -65,8 +78,7 @@ const getPublicExams = async (req, res) => {
     const exams = await Exam.find({ isPublished: true })
       .sort({ startAt: 1 })
       .populate("course", "title")
-      .select("title course startAt endAt durationMin totalMarks");
-
+      .select("title course courseName startAt endAt durationMin totalMarks");
     res.json({ count: exams.length, exams });
   } catch (error) {
     console.error("Get exams error:", error);

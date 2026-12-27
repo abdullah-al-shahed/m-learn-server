@@ -11,7 +11,12 @@ const examSchema = new mongoose.Schema(
     course: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Course",
-      required: true,
+      required: null,
+    },
+    courseName: {
+      type: String,
+      trim: true,
+      maxlength: 100,
     },
     startAt: {
       type: Date,
