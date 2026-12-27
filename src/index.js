@@ -28,6 +28,7 @@ app.use("/api/exams/:examId/questions", require("./routes/questionRoutes"));
 app.use("/api/attempts", require("./routes/attemptRoutes"));
 app.use("/api/track", require("./routes/trackRoutes"));
 app.use("/api/admin", require("./routes/statsRoutes"));
+app.use("/api/admin/students", require("./routes/adminStudentRoutes"));
 
 
 const { finalizeExpiredAttempts } = require("./controllers/attemptController");

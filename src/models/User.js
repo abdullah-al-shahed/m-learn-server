@@ -47,8 +47,26 @@ const userSchema = new mongoose.Schema(
       sparse: true, // admins have no student ID, so empty values are allowed
       trim: true,
     },
+    isBlocked: {
+      type: Boolean,
+      default: false,
+    },
+    blockedReason: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+    },
+    blockedAt: {
+      type: Date,
+    },
+    lastActiveAt: {
+      type: Date,
+    },
   },
   { timestamps: true },
 );
+
+// Keeps the admin student list (sorted by lastActiveAt descending) fast
+userSchema.index({ lastActiveAt: -1 });
 
 module.exports = mongoose.model("User", userSchema);

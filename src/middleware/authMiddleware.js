@@ -1,5 +1,7 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const BLOCKED_ACCOUNT_RESPONSE = require("../utils/blockedAccount");
+const touchLastActive = require("../utils/touchLastActive");
 
 // Checks the token and attaches the logged-in user to req.user
 const protect = async (req, res, next) => {
@@ -17,6 +19,15 @@ const protect = async (req, res, next) => {
     if (!user) {
       return res.status(401).json({ message: "User no longer exists" });
     }
+
+    if (user.isBlocked) {
+      return res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+    }
+
+    // Track when the user was last active (throttled, non-blocking)
+    touchLastActive(user).catch((error) => {
+      console.error("Touch lastActiveAt error:", error.message);
+    });
 
     req.user = user;
     next();

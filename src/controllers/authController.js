@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const generateStudentId = require("../utils/generateStudentId");
+const BLOCKED_ACCOUNT_RESPONSE = require("../utils/blockedAccount");
 const signUp = async (req, res) => {
   try {
     const { name, email, phone, guardianPhone, password } = req.body || {};
@@ -82,6 +83,11 @@ const signIn = async (req, res) => {
 
     if (!isMatch) {
       return res.status(401).json({ message: "Invalid email/phone or password" });
+    }
+
+    // Only reveal blocked status after a correct password; admins are never blocked
+    if (user.isBlocked && user.role !== "admin") {
+      return res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
     }
 
     const token = jwt.sign(
