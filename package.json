@@ -9,6 +9,8 @@
     "seed": "node src/seed.js",
     "seed:demo": "node src/seedDemo.js",
     "seed:demo:clear": "node src/seedDemo.js --clear",
+    "seed:content": "node src/seedContent.js",
+    "seed:content:clear": "node src/seedContent.js --clear",
     "backfill": "node src/backfillStudentIds.js"
   },
   "keywords": [],

@@ -27,8 +27,13 @@ app.use("/api/exams", require("./routes/examRoutes"));
 app.use("/api/exams/:examId/questions", require("./routes/questionRoutes"));
 app.use("/api/attempts", require("./routes/attemptRoutes"));
 app.use("/api/track", require("./routes/trackRoutes"));
+app.use("/api/content", require("./routes/contentRoutes"));
 app.use("/api/admin", require("./routes/statsRoutes"));
 app.use("/api/admin/students", require("./routes/adminStudentRoutes"));
+app.use("/api/admin/reviews", require("./routes/adminReviewRoutes"));
+app.use("/api/admin/faqs", require("./routes/adminFaqRoutes"));
+app.use("/api/admin/notices", require("./routes/adminNoticeRoutes"));
+app.use("/api/admin/settings", require("./routes/adminSettingsRoutes"));
 
 
 const { finalizeExpiredAttempts } = require("./controllers/attemptController");
