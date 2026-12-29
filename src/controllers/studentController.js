@@ -1,0 +1,68 @@
+const Attempt = require("../models/Attempt");
+const Course = require("../models/Course");
+const Exam = require("../models/Exam");
+const Notice = require("../models/Notice");
+
+const NEW_NOTICE_DAYS = 7;
+
+const visibleNoticeFilter = { isVisible: true };
+
+const getStudentSummary = async (req, res) => {
+  try {
+    const now = new Date();
+    const newNoticeSince = new Date(now.getTime() - NEW_NOTICE_DAYS * 24 * 60 * 60 * 1000);
+
+    const [
+      liveExams,
+      upcomingExams,
+      completedExams,
+      courses,
+      newNotices,
+      latestNoticeDoc,
+    ] = await Promise.all([
+      Exam.countDocuments({
+        isPublished: true,
+        startAt: { $lte: now },
+        endAt: { $gt: now },
+      }),
+      Exam.countDocuments({
+        isPublished: true,
+        startAt: { $gt: now },
+      }),
+      Attempt.countDocuments({
+        student: req.user._id,
+        status: "submitted",
+      }),
+      Course.countDocuments({ status: "active" }),
+      Notice.countDocuments({
+        ...visibleNoticeFilter,
+        createdAt: { $gte: newNoticeSince },
+      }),
+      Notice.findOne(visibleNoticeFilter)
+        .sort({ isImportant: -1, createdAt: -1 })
+        .select("title isImportant createdAt")
+        .lean(),
+    ]);
+
+    res.json({
+      liveExams,
+      upcomingExams,
+      completedExams,
+      courses,
+      newNotices,
+      latestNotice: latestNoticeDoc
+        ? {
+            id: String(latestNoticeDoc._id),
+            title: latestNoticeDoc.title,
+            important: Boolean(latestNoticeDoc.isImportant),
+            createdAt: new Date(latestNoticeDoc.createdAt).toISOString(),
+          }
+        : null,
+    });
+  } catch (error) {
+    console.error("Get student summary error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+module.exports = { getStudentSummary };
