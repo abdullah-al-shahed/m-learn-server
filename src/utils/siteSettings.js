@@ -1,10 +1,10 @@
-// Default site settings, also used to fill missing fields when saving a partial document
+// Structural defaults only: "" / [] mean "not set" to the client.
 const DEFAULT_SETTINGS = {
   siteName: "Mamun's Learning Academy",
-  tagline: "Learn with video lessons and take exams online, from your phone or computer.",
-  heroBadge: "For students of every class",
-  heroTitle: "Learn the easy way, grow with joy",
-  heroSubtitle: "Video lessons, practice and exams, made simple for children. Join today.",
+  tagline: "",
+  heroBadge: "",
+  heroTitle: "",
+  heroSubtitle: "",
   stats: [],
   teacher: {
     name: "Mamun Sir",
@@ -23,14 +23,78 @@ const DEFAULT_SETTINGS = {
     facebook: "",
     youtube: "",
   },
+  logoUrl: "",
+  heroImageUrl: "",
+  heroPrimaryCta: { label: "", href: "" },
+  heroSecondaryCta: { label: "", href: "" },
+  why: { title: "", subtitle: "", cards: [] },
+  teacherSection: { title: "", subtitle: "" },
+  cta: { title: "", body: "", joinLabel: "", whatsappLabel: "" },
+  footerLinks: [],
+  sections: {
+    coursesTitle: "",
+    coursesSubtitle: "",
+    guardianTitle: "",
+    guardianSubtitle: "",
+    storiesTitle: "",
+    storiesSubtitle: "",
+    faqTitle: "",
+    faqSubtitle: "",
+  },
+  authBrand: { headline: "", body: "" },
 };
 
-const TOP_LEVEL_FIELDS = ["siteName", "tagline", "heroBadge", "heroTitle", "heroSubtitle"];
+const TOP_LEVEL_FIELDS = [
+  "siteName",
+  "tagline",
+  "heroBadge",
+  "heroTitle",
+  "heroSubtitle",
+  "logoUrl",
+  "heroImageUrl",
+];
+
 const GROUP_FIELDS = {
   teacher: ["name", "title", "bio", "photoUrl"],
   contact: ["phone", "whatsapp", "email", "address", "hours"],
   social: ["facebook", "youtube"],
+  heroPrimaryCta: ["label", "href"],
+  heroSecondaryCta: ["label", "href"],
+  why: ["title", "subtitle"],
+  teacherSection: ["title", "subtitle"],
+  cta: ["title", "body", "joinLabel", "whatsappLabel"],
+  sections: [
+    "coursesTitle",
+    "coursesSubtitle",
+    "guardianTitle",
+    "guardianSubtitle",
+    "storiesTitle",
+    "storiesSubtitle",
+    "faqTitle",
+    "faqSubtitle",
+  ],
+  authBrand: ["headline", "body"],
 };
+
+const ARRAY_FIELDS = {
+  stats: { keys: ["value", "label"], max: 4 },
+  footerLinks: { keys: ["label", "href"], max: 6 },
+};
+
+const isPlainObject = (value) =>
+  Boolean(value && typeof value === "object" && !Array.isArray(value));
+const pickString = (value, fallback = "") =>
+  typeof value === "string" ? value : fallback;
+
+const mapArray = (items, { keys, max }) =>
+  Array.isArray(items)
+    ? items.slice(0, max).map((item) => {
+        const source = isPlainObject(item) ? item : {};
+        const mapped = {};
+        for (const key of keys) mapped[key] = pickString(source[key]);
+        return mapped;
+      })
+    : [];
 
 // Returns a plain Settings object with every field present (no Mongoose internals)
 const withDefaults = (doc) => {
@@ -38,27 +102,28 @@ const withDefaults = (doc) => {
   const result = {};
 
   for (const field of TOP_LEVEL_FIELDS) {
-    result[field] =
-      typeof raw[field] === "string" ? raw[field] : DEFAULT_SETTINGS[field];
+    result[field] = pickString(raw[field], DEFAULT_SETTINGS[field]);
   }
 
-  result.stats = Array.isArray(raw.stats)
-    ? raw.stats.slice(0, 4).map((item) => ({
-        value: item && typeof item.value === "string" ? item.value : "",
-        label: item && typeof item.label === "string" ? item.label : "",
-      }))
-    : [];
+  for (const [field, descriptor] of Object.entries(ARRAY_FIELDS)) {
+    result[field] = mapArray(raw[field], descriptor);
+  }
 
   for (const [group, keys] of Object.entries(GROUP_FIELDS)) {
-    const source = raw[group] && typeof raw[group] === "object" ? raw[group] : {};
+    const source = isPlainObject(raw[group]) ? raw[group] : {};
     result[group] = {};
     for (const key of keys) {
-      result[group][key] =
-        typeof source[key] === "string"
-          ? source[key]
-          : DEFAULT_SETTINGS[group][key];
+      result[group][key] = pickString(
+        source[key],
+        DEFAULT_SETTINGS[group][key]
+      );
     }
   }
+
+  result.why.cards = mapArray(isPlainObject(raw.why) ? raw.why.cards : [], {
+    keys: ["title", "body"],
+    max: 6,
+  });
 
   return result;
 };

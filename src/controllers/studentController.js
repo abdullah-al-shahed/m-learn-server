@@ -2,6 +2,7 @@ const Attempt = require("../models/Attempt");
 const Course = require("../models/Course");
 const Exam = require("../models/Exam");
 const Notice = require("../models/Notice");
+const Resource = require("../models/Resource");
 
 const NEW_NOTICE_DAYS = 7;
 
@@ -18,6 +19,7 @@ const getStudentSummary = async (req, res) => {
       completedExams,
       courses,
       newNotices,
+      resources,
       latestNoticeDoc,
     ] = await Promise.all([
       Exam.countDocuments({
@@ -38,6 +40,7 @@ const getStudentSummary = async (req, res) => {
         ...visibleNoticeFilter,
         createdAt: { $gte: newNoticeSince },
       }),
+      Resource.countDocuments({ isPublished: true }),
       Notice.findOne(visibleNoticeFilter)
         .sort({ isImportant: -1, createdAt: -1 })
         .select("title isImportant createdAt")
@@ -50,6 +53,7 @@ const getStudentSummary = async (req, res) => {
       completedExams,
       courses,
       newNotices,
+      resources,
       latestNotice: latestNoticeDoc
         ? {
             id: String(latestNoticeDoc._id),
