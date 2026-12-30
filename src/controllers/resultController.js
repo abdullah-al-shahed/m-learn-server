@@ -2,6 +2,11 @@ const mongoose = require("mongoose");
 const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
+const {
+  finalizeIfExpired,
+  finalizeExpiredForStudent,
+  finalizeExpiredForExam,
+} = require("../utils/attemptFinalize");
 
 // null while short answers are still waiting for the teacher
 const passedOf = (score, passMarks, needsReview) =>
@@ -61,6 +66,8 @@ const buildResult = async (attempt, showCorrect) => {
 // Student: list my submitted attempts
 const getMyAttempts = async (req, res) => {
   try {
+    await finalizeExpiredForStudent(req.user._id);
+
     const attempts = await Attempt.find({
       student: req.user._id,
       status: "submitted",
@@ -94,13 +101,16 @@ const getMyResult = async (req, res) => {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
-    const attempt = await Attempt.findOne({
+    let attempt = await Attempt.findOne({
       _id: attemptId,
       student: req.user._id,
     });
     if (!attempt) {
       return res.status(404).json({ message: "Attempt not found" });
     }
+
+    attempt = await finalizeIfExpired(attempt);
+
     if (attempt.status !== "submitted") {
       return res.status(400).json({ message: "Submit the attempt first" });
     }
@@ -127,6 +137,8 @@ const getExamAttempts = async (req, res) => {
     if (!exam) {
       return res.status(404).json({ message: "Exam not found" });
     }
+
+    await finalizeExpiredForExam(exam._id);
 
     const filter = { exam: exam._id, status: "submitted" };
     if (req.query.needsReview === "true") filter.needsReview = true;
@@ -161,13 +173,16 @@ const reviewAttempt = async (req, res) => {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
-    const attempt = await Attempt.findById(attemptId).populate(
+    let attempt = await Attempt.findById(attemptId).populate(
       "student",
       "name phone email studentId"
     );
     if (!attempt) {
       return res.status(404).json({ message: "Attempt not found" });
     }
+
+    attempt = await finalizeIfExpired(attempt);
+
     if (attempt.status !== "submitted") {
       return res.status(400).json({ message: "Attempt is not submitted yet" });
     }
@@ -188,10 +203,13 @@ const setShortMarks = async (req, res) => {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
-    const attempt = await Attempt.findById(attemptId);
+    let attempt = await Attempt.findById(attemptId);
     if (!attempt) {
       return res.status(404).json({ message: "Attempt not found" });
     }
+
+    attempt = await finalizeIfExpired(attempt);
+
     if (attempt.status !== "submitted") {
       return res.status(400).json({ message: "Attempt is not submitted yet" });
     }

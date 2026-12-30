@@ -41,6 +41,9 @@ const attemptSchema = new mongoose.Schema(
 );
 
 attemptSchema.index({ student: 1, exam: 1 });
+attemptSchema.index({ status: 1, endsAt: 1 });
+attemptSchema.index({ student: 1, status: 1, endsAt: 1 });
+attemptSchema.index({ exam: 1, status: 1, endsAt: 1 });
 
 // A student can have only one in-progress attempt per exam
 attemptSchema.index(

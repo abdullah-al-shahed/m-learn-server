@@ -2,8 +2,8 @@ const mongoose = require("mongoose");
 const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
+const { GRACE_MS, finalizeAttempt, finalizeIfExpired } = require("../utils/attemptFinalize");
 
-const GRACE_MS = 10 * 1000; // extra time allowed for slow networks
 const MAX_ANSWER_LENGTH = 2000;
 // Fisher-Yates shuffle (returns a new array)
 const shuffle = (array) => {
@@ -34,65 +34,6 @@ const buildPayload = async (attempt) => {
     answers: Object.fromEntries(attempt.answers),
     questions: ordered,
   };
-};
-
-// Marks mcq and truefalse answers against the correct answers
-const gradeAttempt = async (attempt) => {
-  const questions = await Question.find({ _id: { $in: attempt.questionOrder } });
-
-  let autoScore = 0;
-  let totalMarks = 0;
-  let needsReview = false;
-
-  for (const q of questions) {
-    totalMarks += q.marks;
-    const given = attempt.answers.get(String(q._id));
-
-    if (q.type === "short") {
-      if (given) needsReview = true;
-      continue;
-    }
-
-    if (given !== undefined && String(given).trim().toLowerCase() === q.correctAnswer) {
-      autoScore += q.marks;
-    }
-  }
-
-  return { autoScore, totalMarks, needsReview };
-};
-
-// Closes an attempt exactly once, even if called twice at the same time
-const finalizeAttempt = async (attempt, submittedAt = new Date()) => {
-  const { autoScore, totalMarks, needsReview } = await gradeAttempt(attempt);
-
-  const updated = await Attempt.findOneAndUpdate(
-    { _id: attempt._id, status: "in_progress" },
-    {
-      $set: {
-        status: "submitted",
-        submittedAt,
-        autoScore,
-        score: autoScore,
-        totalMarks,
-        needsReview,
-      },
-    },
-    { new: true }
-  );
-
-  return updated || (await Attempt.findById(attempt._id));
-};
-
-// Submits every attempt whose time ran out (called every minute)
-const finalizeExpiredAttempts = async () => {
-  const expired = await Attempt.find({
-    status: "in_progress",
-    endsAt: { $lt: new Date(Date.now() - GRACE_MS) },
-  }).limit(200);
-
-  for (const attempt of expired) {
-    await finalizeAttempt(attempt, attempt.endsAt);
-  }
 };
 
 const summarize = (attempt) => ({
@@ -214,6 +155,7 @@ const saveAnswers = async (req, res) => {
         .json({ message: "This attempt is already submitted" });
     }
     if (Date.now() > attempt.endsAt.getTime() + GRACE_MS) {
+      await finalizeIfExpired(attempt);
       return res.status(400).json({ message: "Time is over" });
     }
 
@@ -291,5 +233,4 @@ module.exports = {
   startExam,
   saveAnswers,
   submitAttempt,
-  finalizeExpiredAttempts,
 };

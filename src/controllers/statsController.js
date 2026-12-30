@@ -4,6 +4,7 @@ const Course = require("../models/Course");
 const Exam = require("../models/Exam");
 const Attempt = require("../models/Attempt");
 const dhakaDay = require("../utils/dhakaDay");
+const { finalizeExpiredAttempts } = require("../utils/attemptFinalize");
 
 // A visitor counts as "active" if we heard from them in the last 75 seconds
 const ACTIVE_WINDOW_MS = 75 * 1000;
@@ -11,6 +12,8 @@ const ACTIVE_WINDOW_MS = 75 * 1000;
 // Admin: numbers for the overview page
 const getStats = async (req, res) => {
   try {
+    await finalizeExpiredAttempts();
+
     const cutoff = new Date(Date.now() - ACTIVE_WINDOW_MS);
 
     const [todayVisitors, activeIds, totalStudents, totalCourses, publishedExams, needsMarking] =

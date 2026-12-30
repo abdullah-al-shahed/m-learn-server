@@ -3,6 +3,7 @@ const Course = require("../models/Course");
 const Exam = require("../models/Exam");
 const Notice = require("../models/Notice");
 const Resource = require("../models/Resource");
+const { finalizeExpiredForStudent } = require("../utils/attemptFinalize");
 
 const NEW_NOTICE_DAYS = 7;
 
@@ -12,6 +13,8 @@ const getStudentSummary = async (req, res) => {
   try {
     const now = new Date();
     const newNoticeSince = new Date(now.getTime() - NEW_NOTICE_DAYS * 24 * 60 * 60 * 1000);
+
+    await finalizeExpiredForStudent(req.user._id);
 
     const [
       liveExams,
