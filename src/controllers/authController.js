@@ -269,7 +269,7 @@ const updatePassword = async (req, res) => {
     if (currentPassword === newPassword) {
       return res
         .status(400)
-        .json({ message: "New password must be different from current password" });
+        .json({ message: "New password must be different" });
     }
 
     const user = await User.findById(req.user._id).select("+password");
@@ -283,9 +283,10 @@ const updatePassword = async (req, res) => {
     }
 
     user.password = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
     await user.save();
 
-    res.json({ message: "Password updated" });
+    res.json({ message: "Password updated", user: userDto(user) });
   } catch (error) {
     console.error("Update password error:", error);
     res.status(500).json({ message: "Something went wrong" });

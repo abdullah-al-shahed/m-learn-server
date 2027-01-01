@@ -63,6 +63,10 @@ const userSchema = new mongoose.Schema(
     blockedAt: {
       type: Date,
     },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
     lastActiveAt: {
       type: Date,
     },

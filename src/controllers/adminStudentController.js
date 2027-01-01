@@ -1,3 +1,5 @@
+const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 const User = require("../models/User");
 const { destroyByUrl } = require("../config/cloudinary");
@@ -159,5 +161,55 @@ const deleteStudentPhoto = async (req, res) => {
     res.status(500).json({ message: "Something went wrong" });
   }
 };
+const TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const TEMP_PASSWORD_LENGTH = 8;
 
-module.exports = { listStudents, setStudentBlocked, deleteStudentPhoto };
+const generateTemporaryPassword = () => {
+  let value = "";
+  for (let i = 0; i < TEMP_PASSWORD_LENGTH; i += 1) {
+    value += TEMP_PASSWORD_ALPHABET[crypto.randomInt(0, TEMP_PASSWORD_ALPHABET.length)];
+  }
+  return value;
+};
+
+// Admin: generate a temporary password for a student (shown once)
+const resetStudentPassword = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const student = await User.findById(id).select("name phone studentId role");
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+    if (student.role !== "student") {
+      return res.status(400).json({ message: "Only student passwords can be reset" });
+    }
+
+    const temporaryPassword = generateTemporaryPassword();
+    const hashedPassword = await bcrypt.hash(temporaryPassword, 10);
+
+    await User.updateOne(
+      { _id: student._id, role: "student" },
+      { $set: { password: hashedPassword, mustChangePassword: true } }
+    );
+
+    res.set("Cache-Control", "no-store");
+    res.json({
+      temporaryPassword,
+      student: {
+        _id: String(student._id),
+        studentId: student.studentId || null,
+        name: student.name,
+        phone: student.phone,
+      },
+    });
+  } catch (error) {
+    console.error("Reset student password error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+module.exports = { listStudents, setStudentBlocked, deleteStudentPhoto, resetStudentPassword };

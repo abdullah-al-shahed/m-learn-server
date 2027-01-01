@@ -10,6 +10,7 @@ const userDto = (user) => ({
   studentId: user.studentId || null,
   avatar: user.avatar || "",
   photo: user.photo || "",
+  mustChangePassword: Boolean(user.mustChangePassword),
 });
 
 module.exports = { userDto };
