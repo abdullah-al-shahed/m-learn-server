@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Course = require("../models/Course");
 const Exam = require("../models/Exam");
+const Attempt = require("../models/Attempt");
 
 // Returns a Date, or null if the value is not a valid date
 const toDate = (value) => {
@@ -8,17 +9,51 @@ const toDate = (value) => {
   return isNaN(date.getTime()) ? null : date;
 };
 
+const isHttpUrl = (value) => {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const parseKind = (value) => {
+  if (value === undefined) return "mcq";
+  if (value === "mcq" || value === "written") return value;
+  return null;
+};
+
 // Admin: create an exam (unpublished by default).
 // It belongs to a course, or has its own name typed in (courseName).
 const createExam = async (req, res) => {
   try {
-    const { title, course, courseName, startAt, endAt, durationMin, passMarks, attemptLimit } =
-      req.body || {};
+    const {
+      title,
+      course,
+      courseName,
+      startAt,
+      endAt,
+      durationMin,
+      passMarks,
+      attemptLimit,
+      kind,
+      questionPaperUrl,
+      instructions,
+      maxPhotos,
+      totalMarks,
+    } = req.body || {};
 
     if (!title || !startAt || !endAt || !durationMin) {
       return res.status(400).json({
         message: "Title, startAt, endAt and durationMin are required",
       });
+    }
+
+    const examKind = parseKind(kind);
+    if (!examKind) {
+      return res.status(400).json({ message: "Kind must be mcq or written" });
     }
 
     const label = typeof courseName === "string" ? courseName.trim() : "";
@@ -50,8 +85,9 @@ const createExam = async (req, res) => {
         .json({ message: "End time must be after start time" });
     }
 
-    const exam = await Exam.create({
+    const payload = {
       title,
+      kind: examKind,
       course: courseId,
       // a chosen course wins; the typed name is only used without one
       courseName: courseId ? undefined : label,
@@ -60,7 +96,44 @@ const createExam = async (req, res) => {
       durationMin,
       passMarks,
       attemptLimit,
-    });
+    };
+
+    if (examKind === "written") {
+      if (typeof questionPaperUrl !== "string" || !isHttpUrl(questionPaperUrl)) {
+        return res.status(400).json({
+          message: "questionPaperUrl must be a valid http(s) URL",
+        });
+      }
+      const marks = Number(totalMarks);
+      if (!Number.isFinite(marks) || marks <= 0) {
+        return res.status(400).json({ message: "totalMarks must be greater than 0" });
+      }
+      if (instructions !== undefined && typeof instructions !== "string") {
+        return res.status(400).json({ message: "instructions must be a string" });
+      }
+      if (maxPhotos !== undefined) {
+        const max = Number(maxPhotos);
+        if (!Number.isInteger(max) || max < 1 || max > 20) {
+          return res.status(400).json({ message: "maxPhotos must be between 1 and 20" });
+        }
+        payload.maxPhotos = max;
+      }
+      payload.questionPaperUrl = questionPaperUrl.trim();
+      payload.instructions = typeof instructions === "string" ? instructions.trim() : "";
+      payload.totalMarks = marks;
+    } else {
+      if (questionPaperUrl !== undefined && questionPaperUrl !== "") {
+        return res.status(400).json({ message: "questionPaperUrl is only for written exams" });
+      }
+      if (instructions !== undefined && instructions !== "") {
+        return res.status(400).json({ message: "instructions are only for written exams" });
+      }
+      if (maxPhotos !== undefined) {
+        return res.status(400).json({ message: "maxPhotos is only for written exams" });
+      }
+    }
+
+    const exam = await Exam.create(payload);
 
     res.status(201).json({ message: "Exam created", exam });
   } catch (error) {
@@ -78,7 +151,7 @@ const getPublicExams = async (req, res) => {
     const exams = await Exam.find({ isPublished: true })
       .sort({ startAt: 1 })
       .populate("course", "title")
-      .select("title course courseName startAt endAt durationMin totalMarks");
+      .select("title kind course courseName startAt endAt durationMin totalMarks maxPhotos");
     res.json({ count: exams.length, exams });
   } catch (error) {
     console.error("Get exams error:", error);
@@ -114,6 +187,18 @@ const updateExam = async (req, res) => {
     }
 
     const body = req.body || {};
+
+    if (body.kind !== undefined && body.kind !== exam.kind) {
+      const hasAttempts = await Attempt.exists({ exam: exam._id });
+      if (hasAttempts) {
+        return res.status(400).json({ message: "Exam kind cannot be changed after attempts exist" });
+      }
+      if (body.kind !== "mcq" && body.kind !== "written") {
+        return res.status(400).json({ message: "Kind must be mcq or written" });
+      }
+      exam.kind = body.kind;
+    }
+
     const allowed = ["title", "durationMin", "passMarks", "attemptLimit", "isPublished"];
     allowed.forEach((key) => {
       if (body[key] !== undefined) exam[key] = body[key];
@@ -128,6 +213,52 @@ const updateExam = async (req, res) => {
       const end = toDate(body.endAt);
       if (!end) return res.status(400).json({ message: "Invalid endAt" });
       exam.endAt = end;
+    }
+
+    if (exam.kind === "written") {
+      if (body.questionPaperUrl !== undefined) {
+        if (typeof body.questionPaperUrl !== "string" || !isHttpUrl(body.questionPaperUrl)) {
+          return res.status(400).json({ message: "questionPaperUrl must be a valid http(s) URL" });
+        }
+        exam.questionPaperUrl = body.questionPaperUrl.trim();
+      }
+      if (body.instructions !== undefined) {
+        if (typeof body.instructions !== "string") {
+          return res.status(400).json({ message: "instructions must be a string" });
+        }
+        exam.instructions = body.instructions.trim();
+      }
+      if (body.maxPhotos !== undefined) {
+        const max = Number(body.maxPhotos);
+        if (!Number.isInteger(max) || max < 1 || max > 20) {
+          return res.status(400).json({ message: "maxPhotos must be between 1 and 20" });
+        }
+        exam.maxPhotos = max;
+      }
+      if (body.totalMarks !== undefined) {
+        const marks = Number(body.totalMarks);
+        if (!Number.isFinite(marks) || marks <= 0) {
+          return res.status(400).json({ message: "totalMarks must be greater than 0" });
+        }
+        exam.totalMarks = marks;
+      }
+      if (!isHttpUrl(exam.questionPaperUrl)) {
+        return res.status(400).json({ message: "questionPaperUrl must be a valid http(s) URL" });
+      }
+      if (!(Number(exam.totalMarks) > 0)) {
+        return res.status(400).json({ message: "totalMarks must be greater than 0" });
+      }
+    } else {
+      if (body.questionPaperUrl !== undefined && body.questionPaperUrl !== "") {
+        return res.status(400).json({ message: "questionPaperUrl is only for written exams" });
+      }
+      if (body.instructions !== undefined && body.instructions !== "") {
+        return res.status(400).json({ message: "instructions are only for written exams" });
+      }
+      if (body.maxPhotos !== undefined) {
+        return res.status(400).json({ message: "maxPhotos is only for written exams" });
+      }
+      // totalMarks for MCQ exams is calculated from questions; ignore if sent
     }
 
     if (exam.endAt <= exam.startAt) {

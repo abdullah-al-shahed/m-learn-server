@@ -55,6 +55,14 @@ const findExam = async (examId) => {
   return Exam.findById(examId);
 };
 
+const ensureMcqExam = (exam, res) => {
+  if (exam.kind === "written") {
+    res.status(400).json({ message: "Written exams do not have questions" });
+    return false;
+  }
+  return true;
+};
+
 // Admin: add a question to an exam
 const createQuestion = async (req, res) => {
   try {
@@ -62,6 +70,7 @@ const createQuestion = async (req, res) => {
     if (!exam) {
       return res.status(404).json({ message: "Exam not found" });
     }
+    if (!ensureMcqExam(exam, res)) return;
 
     const { text, type, options, correctAnswer, marks } = req.body || {};
     if (!text || !type) {
@@ -100,6 +109,7 @@ const getExamQuestions = async (req, res) => {
     if (!exam) {
       return res.status(404).json({ message: "Exam not found" });
     }
+    if (!ensureMcqExam(exam, res)) return;
 
     const questions = await Question.find({ exam: exam._id }).sort({
       createdAt: 1,
@@ -118,6 +128,12 @@ const updateQuestion = async (req, res) => {
     if (!mongoose.isValidObjectId(examId) || !mongoose.isValidObjectId(id)) {
       return res.status(404).json({ message: "Question not found" });
     }
+
+    const exam = await findExam(examId);
+    if (!exam) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+    if (!ensureMcqExam(exam, res)) return;
 
     const question = await Question.findOne({ _id: id, exam: examId });
     if (!question) {
@@ -161,6 +177,12 @@ const deleteQuestion = async (req, res) => {
     if (!mongoose.isValidObjectId(examId) || !mongoose.isValidObjectId(id)) {
       return res.status(404).json({ message: "Question not found" });
     }
+
+    const exam = await findExam(examId);
+    if (!exam) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+    if (!ensureMcqExam(exam, res)) return;
 
     const question = await Question.findOneAndDelete({ _id: id, exam: examId });
     if (!question) {

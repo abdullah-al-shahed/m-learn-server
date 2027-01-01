@@ -12,6 +12,21 @@ const {
 const passedOf = (score, passMarks, needsReview) =>
   needsReview ? null : score >= passMarks;
 
+const toStudentPhoto = (photo) => ({
+  url: photo.url,
+  width: photo.width,
+  height: photo.height,
+});
+
+const toReviewPhoto = (photo) => ({
+  url: photo.url,
+  publicId: photo.publicId,
+  width: photo.width,
+  height: photo.height,
+  bytes: photo.bytes,
+  addedAt: photo.addedAt,
+});
+
 // Detailed result of one attempt
 const buildResult = async (attempt, showCorrect) => {
   const exam = await Exam.findById(attempt.exam).select("title passMarks endAt");
@@ -63,6 +78,30 @@ const buildResult = async (attempt, showCorrect) => {
   };
 };
 
+const buildWrittenResult = async (attempt) => {
+  const exam = await Exam.findById(attempt.exam).select("title passMarks totalMarks kind");
+  const marked = !attempt.needsReview;
+
+  return {
+    attemptId: attempt._id,
+    kind: "written",
+    exam: {
+      _id: exam._id,
+      title: exam.title,
+      passMarks: exam.passMarks,
+      kind: exam.kind,
+    },
+    submittedAt: attempt.submittedAt,
+    score: marked ? attempt.score : null,
+    totalMarks: attempt.totalMarks,
+    teacherComment: marked ? attempt.teacherComment || "" : null,
+    needsReview: attempt.needsReview,
+    markedAt: attempt.markedAt || null,
+    passed: marked ? passedOf(attempt.score, exam.passMarks, false) : null,
+    photos: (attempt.photos || []).map(toStudentPhoto),
+  };
+};
+
 // Student: list my submitted attempts
 const getMyAttempts = async (req, res) => {
   try {
@@ -72,13 +111,14 @@ const getMyAttempts = async (req, res) => {
       student: req.user._id,
       status: "submitted",
     })
-      .populate("exam", "title passMarks")
+      .populate("exam", "title passMarks kind")
       .sort({ submittedAt: -1 })
       .select("exam score totalMarks needsReview submittedAt");
 
     const results = attempts.map((a) => ({
       attemptId: a._id,
       exam: a.exam,
+      kind: a.exam && a.exam.kind ? a.exam.kind : "mcq",
       score: a.score,
       totalMarks: a.totalMarks,
       needsReview: a.needsReview,
@@ -115,9 +155,12 @@ const getMyResult = async (req, res) => {
       return res.status(400).json({ message: "Submit the attempt first" });
     }
 
-    const exam = await Exam.findById(attempt.exam).select("endAt");
-    const showCorrect = new Date() >= exam.endAt;
+    const exam = await Exam.findById(attempt.exam).select("endAt kind");
+    if (exam && exam.kind === "written") {
+      return res.json(await buildWrittenResult(attempt));
+    }
 
+    const showCorrect = new Date() >= exam.endAt;
     res.json(await buildResult(attempt, showCorrect));
   } catch (error) {
     console.error("Get result error:", error);
@@ -133,7 +176,7 @@ const getExamAttempts = async (req, res) => {
       return res.status(404).json({ message: "Exam not found" });
     }
 
-    const exam = await Exam.findById(examId).select("title passMarks totalMarks");
+    const exam = await Exam.findById(examId).select("title passMarks totalMarks kind");
     if (!exam) {
       return res.status(404).json({ message: "Exam not found" });
     }
@@ -146,11 +189,13 @@ const getExamAttempts = async (req, res) => {
     const attempts = await Attempt.find(filter)
       .populate("student", "name phone email studentId")
       .sort({ score: -1 })
-      .select("student score totalMarks needsReview submittedAt");
+      .select("student score totalMarks needsReview submittedAt photos");
 
     const results = attempts.map((a) => ({
       attemptId: a._id,
       student: a.student,
+      kind: exam.kind || "mcq",
+      photoCount: Array.isArray(a.photos) ? a.photos.length : 0,
       score: a.score,
       totalMarks: a.totalMarks,
       needsReview: a.needsReview,
@@ -185,6 +230,30 @@ const reviewAttempt = async (req, res) => {
 
     if (attempt.status !== "submitted") {
       return res.status(400).json({ message: "Attempt is not submitted yet" });
+    }
+
+    const exam = await Exam.findById(attempt.exam).select("title kind questionPaperUrl totalMarks passMarks endAt");
+    if (exam && exam.kind === "written") {
+      return res.json({
+        attemptId: attempt._id,
+        kind: "written",
+        exam: {
+          _id: exam._id,
+          title: exam.title,
+          kind: exam.kind,
+          questionPaperUrl: exam.questionPaperUrl,
+          totalMarks: exam.totalMarks,
+          passMarks: exam.passMarks,
+        },
+        student: attempt.student,
+        photos: (attempt.photos || []).map(toReviewPhoto),
+        score: attempt.score,
+        totalMarks: attempt.totalMarks,
+        teacherComment: attempt.teacherComment || "",
+        needsReview: attempt.needsReview,
+        markedAt: attempt.markedAt || null,
+        submittedAt: attempt.submittedAt,
+      });
     }
 
     const result = await buildResult(attempt, true);
@@ -269,10 +338,83 @@ const setShortMarks = async (req, res) => {
   }
 };
 
+// Admin: give total marks and comment for a written exam attempt
+const setWrittenMarks = async (req, res) => {
+  try {
+    const { attemptId } = req.params;
+    if (!mongoose.isValidObjectId(attemptId)) {
+      return res.status(404).json({ message: "Attempt not found" });
+    }
+
+    let attempt = await Attempt.findById(attemptId);
+    if (!attempt) {
+      return res.status(404).json({ message: "Attempt not found" });
+    }
+
+    attempt = await finalizeIfExpired(attempt);
+
+    if (attempt.status !== "submitted") {
+      return res.status(400).json({ message: "Attempt is not submitted yet" });
+    }
+
+    const exam = await Exam.findById(attempt.exam).select("kind totalMarks");
+    if (!exam || exam.kind !== "written") {
+      return res.status(400).json({ message: "This attempt is not a written exam" });
+    }
+
+    const { score, comment } = req.body || {};
+    if (typeof score !== "number" || !Number.isFinite(score)) {
+      return res.status(400).json({ message: "score must be a number" });
+    }
+    if (score < 0 || score > exam.totalMarks) {
+      return res.status(400).json({ message: `score must be between 0 and ${exam.totalMarks}` });
+    }
+    if (Math.round(score * 100) / 100 !== score) {
+      return res.status(400).json({ message: "score must have at most 2 decimal places" });
+    }
+    const roundedScore = score;
+
+    if (comment !== undefined && typeof comment !== "string") {
+      return res.status(400).json({ message: "comment must be a string" });
+    }
+    const teacherComment = typeof comment === "string" ? comment.trim() : attempt.teacherComment || "";
+    if (teacherComment.length > 1000) {
+      return res.status(400).json({ message: "comment must be at most 1000 characters" });
+    }
+
+    const markedAt = new Date();
+    await Attempt.updateOne(
+      { _id: attempt._id },
+      {
+        $set: {
+          score: roundedScore,
+          teacherComment,
+          needsReview: false,
+          markedAt,
+          markedBy: req.user._id,
+        },
+      }
+    );
+
+    res.json({
+      message: "Marks saved",
+      score: roundedScore,
+      totalMarks: attempt.totalMarks,
+      needsReview: false,
+      teacherComment,
+      markedAt,
+    });
+  } catch (error) {
+    console.error("Set written marks error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
 module.exports = {
   getMyAttempts,
   getMyResult,
   getExamAttempts,
   reviewAttempt,
   setShortMarks,
+  setWrittenMarks,
 };

@@ -15,8 +15,30 @@ const shuffle = (array) => {
   return result;
 };
 
+const toPublicPhoto = (photo) => ({
+  url: photo.url,
+  publicId: photo.publicId,
+  width: photo.width,
+  height: photo.height,
+  bytes: photo.bytes,
+  addedAt: photo.addedAt,
+});
+
 // What the student receives: questions WITHOUT correct answers
-const buildPayload = async (attempt) => {
+const buildPayload = async (attempt, exam) => {
+  if (exam && exam.kind === "written") {
+    return {
+      attemptId: attempt._id,
+      startedAt: attempt.startedAt,
+      endsAt: attempt.endsAt,
+      serverTime: new Date(),
+      questionPaperUrl: exam.questionPaperUrl,
+      instructions: exam.instructions || "",
+      maxPhotos: exam.maxPhotos,
+      photos: (attempt.photos || []).map(toPublicPhoto),
+    };
+  }
+
   const questions = await Question.find({
     _id: { $in: attempt.questionOrder },
   }).select("text type options marks");
@@ -76,13 +98,12 @@ const startExam = async (req, res) => {
       if (running.endsAt > now) {
         return res.json({
           message: "Resuming your attempt",
-          ...(await buildPayload(running)),
+          ...(await buildPayload(running, exam)),
         });
       }
       // Time ran out earlier without a submit: close it now and continue
       await finalizeAttempt(running, running.endsAt);
     }
-
 
     const used = await Attempt.countDocuments({
       student: req.user._id,
@@ -94,11 +115,15 @@ const startExam = async (req, res) => {
         .json({ message: "You have no attempts left for this exam" });
     }
 
-    const questions = await Question.find({ exam: exam._id }).select("_id");
-    if (questions.length === 0) {
-      return res
-        .status(400)
-        .json({ message: "This exam has no questions yet" });
+    let questionOrder = [];
+    if (exam.kind !== "written") {
+      const questions = await Question.find({ exam: exam._id }).select("_id");
+      if (questions.length === 0) {
+        return res
+          .status(400)
+          .json({ message: "This exam has no questions yet" });
+      }
+      questionOrder = shuffle(questions.map((q) => q._id));
     }
 
     // The attempt ends at the duration limit or the exam close time, whichever is first
@@ -109,14 +134,14 @@ const startExam = async (req, res) => {
     const attempt = await Attempt.create({
       student: req.user._id,
       exam: exam._id,
-      questionOrder: shuffle(questions.map((q) => q._id)),
+      questionOrder,
       startedAt: now,
       endsAt,
     });
 
     res.status(201).json({
       message: "Exam started",
-      ...(await buildPayload(attempt)),
+      ...(await buildPayload(attempt, exam)),
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -149,6 +174,12 @@ const saveAnswers = async (req, res) => {
     if (!attempt) {
       return res.status(404).json({ message: "Attempt not found" });
     }
+
+    const exam = await Exam.findById(attempt.exam).select("kind");
+    if (exam && exam.kind === "written") {
+      return res.status(400).json({ message: "This exam does not use typed answers" });
+    }
+
     if (attempt.status !== "in_progress") {
       return res
         .status(400)
@@ -220,6 +251,14 @@ const submitAttempt = async (req, res) => {
       });
     }
 
+    const exam = await Exam.findById(attempt.exam).select("kind");
+    const isWritten = Boolean(exam && exam.kind === "written");
+    const deadlinePassed = Date.now() > attempt.endsAt.getTime() + GRACE_MS;
+
+    if (isWritten && !deadlinePassed && (!attempt.photos || attempt.photos.length === 0)) {
+      return res.status(400).json({ message: "Add at least one photo of your answer sheet" });
+    }
+
     const done = await finalizeAttempt(attempt);
     res.json({ message: "Submitted", result: summarize(done) });
   } catch (error) {
@@ -227,7 +266,6 @@ const submitAttempt = async (req, res) => {
     res.status(500).json({ message: "Something went wrong" });
   }
 };
-
 
 module.exports = {
   startExam,

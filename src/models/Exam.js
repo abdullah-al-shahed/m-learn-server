@@ -1,5 +1,15 @@
 const mongoose = require("mongoose");
 
+const isHttpUrl = (value) => {
+  if (typeof value !== "string" || !value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 const examSchema = new mongoose.Schema(
   {
     title: {
@@ -7,6 +17,11 @@ const examSchema = new mongoose.Schema(
       required: [true, "Title is required"],
       trim: true,
       maxlength: 150,
+    },
+    kind: {
+      type: String,
+      enum: ["mcq", "written"],
+      default: "mcq",
     },
     course: {
       type: mongoose.Schema.Types.ObjectId,
@@ -17,6 +32,30 @@ const examSchema = new mongoose.Schema(
       type: String,
       trim: true,
       maxlength: 100,
+    },
+    questionPaperUrl: {
+      type: String,
+      trim: true,
+      default: "",
+      validate: {
+        validator(value) {
+          if (value === "" || value === undefined || value === null) return true;
+          return isHttpUrl(value);
+        },
+        message: "questionPaperUrl must be a valid http(s) URL",
+      },
+    },
+    instructions: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+      default: "",
+    },
+    maxPhotos: {
+      type: Number,
+      default: 10,
+      min: 1,
+      max: 20,
     },
     startAt: {
       type: Date,

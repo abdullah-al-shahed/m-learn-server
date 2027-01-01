@@ -1,4 +1,5 @@
 const Attempt = require("../models/Attempt");
+const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 
 const GRACE_MS = 10 * 1000; // extra time allowed for slow networks
@@ -30,7 +31,20 @@ const gradeAttempt = async (attempt) => {
 
 // Closes an attempt exactly once, even if called twice at the same time
 const finalizeAttempt = async (attempt, submittedAt = new Date()) => {
-  const { autoScore, totalMarks, needsReview } = await gradeAttempt(attempt);
+  const exam = await Exam.findById(attempt.exam).select("kind totalMarks");
+
+  let values;
+  if (exam && exam.kind === "written") {
+    values = {
+      autoScore: 0,
+      score: 0,
+      totalMarks: typeof exam.totalMarks === "number" ? exam.totalMarks : 0,
+      needsReview: true,
+    };
+  } else {
+    const graded = await gradeAttempt(attempt);
+    values = { ...graded, score: graded.autoScore };
+  }
 
   const updated = await Attempt.findOneAndUpdate(
     { _id: attempt._id, status: "in_progress" },
@@ -38,10 +52,7 @@ const finalizeAttempt = async (attempt, submittedAt = new Date()) => {
       $set: {
         status: "submitted",
         submittedAt,
-        autoScore,
-        score: autoScore,
-        totalMarks,
-        needsReview,
+        ...values,
       },
     },
     { new: true }

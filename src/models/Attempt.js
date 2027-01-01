@@ -1,5 +1,17 @@
 const mongoose = require("mongoose");
 
+const photoSchema = new mongoose.Schema(
+  {
+    url: { type: String, required: true },
+    publicId: { type: String, required: true },
+    width: { type: Number },
+    height: { type: Number },
+    bytes: { type: Number },
+    addedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const attemptSchema = new mongoose.Schema(
   {
     student: {
@@ -22,6 +34,10 @@ const attemptSchema = new mongoose.Schema(
       of: String,
       default: {},
     },
+    photos: {
+      type: [photoSchema],
+      default: [],
+    },
     status: {
       type: String,
       enum: ["in_progress", "submitted"],
@@ -36,6 +52,9 @@ const attemptSchema = new mongoose.Schema(
     shortMarks: { type: Map, of: Number, default: {} },
     totalMarks: { type: Number, default: 0 },
     needsReview: { type: Boolean, default: false }, // short answers waiting for the teacher
+    teacherComment: { type: String, trim: true, default: "", maxlength: 1000 },
+    markedAt: { type: Date },
+    markedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }
 );
