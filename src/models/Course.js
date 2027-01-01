@@ -32,6 +32,24 @@ const courseSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    coverUrl: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 500,
+      validate: {
+        validator(value) {
+          if (value === "" || value === undefined || value === null) return true;
+          try {
+            const parsed = new URL(value);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        message: "coverUrl must be a valid http(s) URL",
+      },
+    },
     status: {
       type: String,
       enum: ["active", "closed"],

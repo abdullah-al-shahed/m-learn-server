@@ -5,6 +5,7 @@ const generateStudentId = require("../utils/generateStudentId");
 const BLOCKED_ACCOUNT_RESPONSE = require("../utils/blockedAccount");
 const { userDto } = require("../utils/userDto");
 const { AVATAR_KEYS } = require("../utils/avatars");
+const { getConfig, isConfigured, destroyByUrl } = require("../config/cloudinary");
 
 const MIN_PASSWORD_LENGTH = 6;
 const MIN_NAME_LENGTH = 2;
@@ -173,6 +174,36 @@ const updateProfile = async (req, res) => {
       update.avatar = avatar;
     }
 
+    if (body.photo !== undefined) {
+      if (typeof body.photo !== "string") {
+        return res.status(400).json({ message: "Invalid photo" });
+      }
+      const photo = body.photo.trim();
+      if (photo !== "") {
+        if (!isConfigured()) {
+          return res.status(503).json({ message: "Photo upload is not configured" });
+        }
+        const config = getConfig();
+        let parsed;
+        try {
+          parsed = new URL(photo);
+        } catch {
+          return res.status(400).json({ message: "Invalid photo" });
+        }
+        const folderPrefix = `${config.folder}/profiles/${req.user._id}/`;
+        if (
+          parsed.protocol !== "https:" ||
+          parsed.hostname !== "res.cloudinary.com" ||
+          !config.cloudName ||
+          !parsed.pathname.includes(`/${config.cloudName}/`) ||
+          !parsed.pathname.includes(`/${folderPrefix}`)
+        ) {
+          return res.status(400).json({ message: "Invalid photo" });
+        }
+      }
+      update.photo = photo;
+    }
+
     if (Object.keys(update).length === 0) {
       return res.json({ user: userDto(req.user) });
     }
@@ -189,6 +220,8 @@ const updateProfile = async (req, res) => {
       }
     }
 
+    const oldPhoto = typeof req.user.photo === "string" ? req.user.photo : "";
+
     const user = await User.findByIdAndUpdate(
       req.user._id,
       { $set: update },
@@ -196,6 +229,10 @@ const updateProfile = async (req, res) => {
     );
     if (!user) {
       return res.status(401).json({ message: "User no longer exists" });
+    }
+
+    if (Object.prototype.hasOwnProperty.call(update, "photo") && oldPhoto && oldPhoto !== user.photo) {
+      await destroyByUrl(oldPhoto);
     }
 
     res.json({ user: userDto(user) });

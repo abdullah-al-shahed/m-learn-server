@@ -9,6 +9,7 @@ const userDto = (user) => ({
   role: user.role,
   studentId: user.studentId || null,
   avatar: user.avatar || "",
+  photo: user.photo || "",
 });
 
 module.exports = { userDto };

@@ -50,7 +50,7 @@ const applyToCourse = async (req, res) => {
 const getMyEnrollments = async (req, res) => {
   try {
     const enrollments = await Enrollment.find({ student: req.user._id })
-      .populate("course", "title subject level fee image status")
+      .populate("course", "title subject level fee image coverUrl status")
       .sort({ createdAt: -1 });
 
     res.json({ count: enrollments.length, enrollments });

@@ -16,8 +16,16 @@ const getStudentSummary = async (req, res) => {
 
     await finalizeExpiredForStudent(req.user._id);
 
+    const liveFilter = {
+      isPublished: true,
+      startAt: { $lte: now },
+      endAt: { $gt: now },
+    };
+
     const [
       liveExams,
+      liveMcq,
+      liveWritten,
       upcomingExams,
       completedExams,
       courses,
@@ -25,11 +33,9 @@ const getStudentSummary = async (req, res) => {
       resources,
       latestNoticeDoc,
     ] = await Promise.all([
-      Exam.countDocuments({
-        isPublished: true,
-        startAt: { $lte: now },
-        endAt: { $gt: now },
-      }),
+      Exam.countDocuments(liveFilter),
+      Exam.countDocuments({ ...liveFilter, kind: { $ne: "written" } }),
+      Exam.countDocuments({ ...liveFilter, kind: "written" }),
       Exam.countDocuments({
         isPublished: true,
         startAt: { $gt: now },
@@ -52,6 +58,8 @@ const getStudentSummary = async (req, res) => {
 
     res.json({
       liveExams,
+      liveMcq,
+      liveWritten,
       upcomingExams,
       completedExams,
       courses,

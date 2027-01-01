@@ -113,5 +113,6 @@ app.use("/api/admin/faqs", require("./routes/adminFaqRoutes"));
 app.use("/api/admin/notices", require("./routes/adminNoticeRoutes"));
 app.use("/api/admin/settings", require("./routes/adminSettingsRoutes"));
 app.use("/api/admin/resources", require("./routes/adminResourceRoutes"));
+app.use("/api/admin/uploads", require("./routes/adminUploadRoutes"));
 
 module.exports = app;

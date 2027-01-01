@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const User = require("../models/User");
+const { destroyByUrl } = require("../config/cloudinary");
 
 const ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 20;
@@ -23,6 +24,7 @@ const toStudent = (user, now = Date.now()) => {
     phone: user.phone,
     guardianPhone: user.guardianPhone || null,
     email: user.email || null,
+    photo: user.photo || "",
     isBlocked: Boolean(user.isBlocked),
     blockedReason: user.blockedReason || null,
     blockedAt: user.blockedAt ? new Date(user.blockedAt).toISOString() : null,
@@ -129,4 +131,33 @@ const setStudentBlocked = async (req, res) => {
   }
 };
 
-module.exports = { listStudents, setStudentBlocked };
+const deleteStudentPhoto = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const student = await User.findOne({ _id: id, role: "student" });
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const oldPhoto = typeof student.photo === "string" ? student.photo : "";
+    if (oldPhoto) {
+      await destroyByUrl(oldPhoto);
+    }
+
+    if (student.photo) {
+      student.photo = "";
+      await student.save();
+    }
+
+    res.json({ message: "Photo removed" });
+  } catch (error) {
+    console.error("Delete student photo error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+module.exports = { listStudents, setStudentBlocked, deleteStudentPhoto };

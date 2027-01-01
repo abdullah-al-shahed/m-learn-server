@@ -4,13 +4,34 @@ const Course = require("../models/Course");
 // Admin only: create a course
 const createCourse = async (req, res) => {
   try {
-    const { title, subject, level, fee, description, image, status } =
+    const { title, subject, level, fee, description, image, coverUrl, status } =
       req.body || {};
 
     if (!title || !subject) {
       return res
         .status(400)
         .json({ message: "Title and subject are required" });
+    }
+
+    if (coverUrl !== undefined) {
+      if (typeof coverUrl !== "string") {
+        return res.status(400).json({ message: "coverUrl must be a string" });
+      }
+      const trimmedCover = coverUrl.trim();
+      if (trimmedCover !== "") {
+        let parsed;
+        try {
+          parsed = new URL(trimmedCover);
+        } catch {
+          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
+        }
+        if (trimmedCover.length > 500) {
+          return res.status(400).json({ message: "coverUrl must be at most 500 characters" });
+        }
+      }
     }
 
     const course = await Course.create({
@@ -20,6 +41,7 @@ const createCourse = async (req, res) => {
       fee,
       description,
       image,
+      coverUrl: typeof coverUrl === "string" ? coverUrl.trim() : undefined,
       status,
       createdBy: req.user._id,
     });

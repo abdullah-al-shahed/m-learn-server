@@ -7,7 +7,7 @@ const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
 
 // Only these fields can be edited
-const EDITABLE = ["title", "subject", "level", "fee", "description", "image", "status"];
+const EDITABLE = ["title", "subject", "level", "fee", "description", "image", "coverUrl", "status"];
 
 // Admin: edit a course
 const updateCourse = async (req, res) => {
@@ -23,6 +23,29 @@ const updateCourse = async (req, res) => {
     }
 
     const body = req.body || {};
+
+    if (body.coverUrl !== undefined) {
+      if (typeof body.coverUrl !== "string") {
+        return res.status(400).json({ message: "coverUrl must be a string" });
+      }
+      const trimmedCover = body.coverUrl.trim();
+      if (trimmedCover !== "") {
+        let parsed;
+        try {
+          parsed = new URL(trimmedCover);
+        } catch {
+          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
+        }
+        if (trimmedCover.length > 500) {
+          return res.status(400).json({ message: "coverUrl must be at most 500 characters" });
+        }
+      }
+      body.coverUrl = trimmedCover;
+    }
+
     for (const field of EDITABLE) {
       if (body[field] !== undefined) course[field] = body[field];
     }
