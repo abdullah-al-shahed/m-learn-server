@@ -2,7 +2,9 @@ const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 const User = require("../models/User");
-const { destroyByUrl } = require("../config/cloudinary");
+const Attempt = require("../models/Attempt");
+const Enrollment = require("../models/Enrollment");
+const { destroyByUrl, destroyManyByPublicIds, publicIdFromUrl } = require("../config/cloudinary");
 
 const ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 20;
@@ -212,4 +214,96 @@ const resetStudentPassword = async (req, res) => {
   }
 };
 
-module.exports = { listStudents, setStudentBlocked, deleteStudentPhoto, resetStudentPassword };
+const getStudentUsage = async (studentId) => {
+  const attempts = await Attempt.find({ student: studentId }).select("photos");
+  let photos = 0;
+  for (const attempt of attempts) {
+    if (Array.isArray(attempt.photos)) photos += attempt.photos.length;
+  }
+  const enrollments = await Enrollment.countDocuments({ student: studentId });
+  return { attempts: attempts.length, photos, enrollments };
+};
+
+// Admin: usage snapshot before deleting a student
+const getStudentUsageController = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const student = await User.findOne({ _id: id, role: "student" }).select("photo");
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const usage = await getStudentUsage(student._id);
+    res.json({ ...usage, hasProfilePhoto: Boolean(student.photo) });
+  } catch (error) {
+    console.error("Get student usage error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+// Admin: delete a student and all dependent documents (never admins)
+const deleteStudent = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const student = await User.findById(id);
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+    if (student.role !== "student") {
+      return res.status(400).json({ message: "Only student accounts can be deleted" });
+    }
+
+    const attempts = await Attempt.find({ student: student._id }).select("photos");
+    const publicIds = [];
+    let photos = 0;
+    for (const attempt of attempts) {
+      for (const photo of attempt.photos || []) {
+        photos += 1;
+        if (photo && photo.publicId) publicIds.push(photo.publicId);
+      }
+    }
+
+    // Best effort: Cloudinary failures must not block the database deletion
+    const cloudinaryResult = await destroyManyByPublicIds(publicIds);
+    let deleted = cloudinaryResult.deleted;
+    let failed = cloudinaryResult.failed;
+
+    if (typeof student.photo === "string" && student.photo.trim() && publicIdFromUrl(student.photo)) {
+      const profileResult = await destroyByUrl(student.photo);
+      if (profileResult && profileResult.result === "ok") deleted += 1;
+      else failed += 1;
+    }
+
+    const enrollments = await Enrollment.countDocuments({ student: student._id });
+    await Attempt.deleteMany({ student: student._id });
+    await Attempt.updateMany({ markedBy: student._id }, { $unset: { markedBy: "" } });
+    await Enrollment.deleteMany({ student: student._id });
+    await student.deleteOne();
+
+    res.json({
+      message: "Student deleted",
+      deleted: { attempts: attempts.length, photos, enrollments },
+      cloudinary: { deleted, failed },
+    });
+  } catch (error) {
+    console.error("Delete student error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+module.exports = {
+  listStudents,
+  setStudentBlocked,
+  deleteStudentPhoto,
+  resetStudentPassword,
+  getStudentUsage: getStudentUsageController,
+  deleteStudent,
+};

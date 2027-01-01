@@ -1,6 +1,15 @@
 const mongoose = require("mongoose");
 const Exam = require("../models/Exam");
 const Question = require("../models/Question");
+const Attempt = require("../models/Attempt");
+
+const LOCKED_CREATE_DELETE_MESSAGE =
+  "This exam already has student attempts, questions cannot be added or removed";
+const LOCKED_UPDATE_MESSAGE =
+  "This exam already has student attempts, correct answer, marks and options cannot be changed";
+
+const lockedResponse = (res, message) =>
+  res.status(409).json({ message, code: "EXAM_LOCKED" });
 
 // Recalculates the exam's totalMarks from its questions
 const recalcTotalMarks = async (examId) => {
@@ -71,6 +80,9 @@ const createQuestion = async (req, res) => {
       return res.status(404).json({ message: "Exam not found" });
     }
     if (!ensureMcqExam(exam, res)) return;
+    if (await Attempt.exists({ exam: exam._id })) {
+      return lockedResponse(res, LOCKED_CREATE_DELETE_MESSAGE);
+    }
 
     const { text, type, options, correctAnswer, marks } = req.body || {};
     if (!text || !type) {
@@ -142,6 +154,36 @@ const updateQuestion = async (req, res) => {
 
     const body = req.body || {};
 
+    if (await Attempt.exists({ exam: exam._id })) {
+      const effectiveType = body.type ?? question.type;
+      const optionsCountChanged =
+        body.options !== undefined &&
+        (!Array.isArray(body.options) ||
+          body.options.length !== (question.options || []).length);
+      const correctChanged =
+        body.correctAnswer !== undefined &&
+        String(
+          effectiveType === "truefalse"
+            ? String(body.correctAnswer).toLowerCase()
+            : effectiveType === "short"
+              ? String(body.correctAnswer).trim()
+              : body.correctAnswer
+        ) !== String(question.correctAnswer);
+      const marksChanged =
+        body.marks !== undefined && Number(body.marks) !== Number(question.marks);
+      const typeChanged =
+        body.type !== undefined && body.type !== question.type;
+
+      if (
+        optionsCountChanged ||
+        correctChanged ||
+        marksChanged ||
+        typeChanged
+      ) {
+        return lockedResponse(res, LOCKED_UPDATE_MESSAGE);
+      }
+    }
+
     const cleaned = normalize({
       type: body.type ?? question.type,
       options: body.options ?? question.options,
@@ -183,6 +225,9 @@ const deleteQuestion = async (req, res) => {
       return res.status(404).json({ message: "Exam not found" });
     }
     if (!ensureMcqExam(exam, res)) return;
+    if (await Attempt.exists({ exam: exam._id })) {
+      return lockedResponse(res, LOCKED_CREATE_DELETE_MESSAGE);
+    }
 
     const question = await Question.findOneAndDelete({ _id: id, exam: examId });
     if (!question) {

@@ -2,6 +2,8 @@ const mongoose = require("mongoose");
 const Course = require("../models/Course");
 const Exam = require("../models/Exam");
 const Attempt = require("../models/Attempt");
+const Question = require("../models/Question");
+const { destroyManyByPublicIds } = require("../config/cloudinary");
 
 // Returns a Date, or null if the value is not a valid date
 const toDate = (value) => {
@@ -278,4 +280,101 @@ const updateExam = async (req, res) => {
   }
 };
 
-module.exports = { createExam, getPublicExams, getAllExamsAdmin, updateExam };
+// Shared usage snapshot for an exam, including written-answer photos
+const getExamUsage = async (examId) => {
+  const attempts = await Attempt.find({ exam: examId }).select("status photos");
+  const questions = await Question.countDocuments({ exam: examId });
+  let photos = 0;
+  for (const attempt of attempts) {
+    if (Array.isArray(attempt.photos)) photos += attempt.photos.length;
+  }
+  return {
+    questions,
+    attempts: attempts.length,
+    submitted: attempts.filter((a) => a.status === "submitted").length,
+    inProgress: attempts.filter((a) => a.status === "in_progress").length,
+    photos,
+  };
+};
+
+// Admin: usage before deleting an exam
+const getExamUsageController = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+    const exam = await Exam.exists({ _id: id });
+    if (!exam) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+    res.json(await getExamUsage(id));
+  } catch (error) {
+    console.error("Get exam usage error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+// Admin: delete an exam (requires ?force=true when students have attempts)
+const deleteExam = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+
+    const exam = await Exam.findById(id);
+    if (!exam) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+
+    const usage = await getExamUsage(exam._id);
+    if (usage.attempts > 0 && req.query.force !== "true") {
+      return res.status(409).json({
+        message: "This exam has student attempts",
+        code: "EXAM_HAS_ATTEMPTS",
+        usage,
+      });
+    }
+
+    const attempts = await Attempt.find({ exam: exam._id }).select("photos");
+    const publicIds = [];
+    for (const attempt of attempts) {
+      for (const photo of attempt.photos || []) {
+        if (photo && photo.publicId) publicIds.push(photo.publicId);
+      }
+    }
+
+    // Best effort: Cloudinary failures must not block the database deletion
+    const cloudinaryResult = await destroyManyByPublicIds(publicIds);
+
+    await Attempt.deleteMany({ exam: exam._id });
+    await Question.deleteMany({ exam: exam._id });
+    await exam.deleteOne();
+
+    res.json({
+      message: "Exam deleted",
+      deleted: {
+        questions: usage.questions,
+        attempts: usage.attempts,
+        photos: usage.photos,
+      },
+      cloudinary: {
+        deleted: cloudinaryResult.deleted,
+        failed: cloudinaryResult.failed,
+      },
+    });
+  } catch (error) {
+    console.error("Delete exam error:", error);
+    res.status(500).json({ message: "Something went wrong" });
+  }
+};
+
+module.exports = {
+  createExam,
+  getPublicExams,
+  getAllExamsAdmin,
+  updateExam,
+  getExamUsage: getExamUsageController,
+  deleteExam,
+};

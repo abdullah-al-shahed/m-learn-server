@@ -65,4 +65,49 @@ const destroyByUrl = async (url) => {
   }
 };
 
-module.exports = { getConfig, isConfigured, signParams, destroy, publicIdFromUrl, destroyByUrl };
+// Best-effort batch deletion via the Admin/Upload API, in chunks of 100.
+// Never throws; skipping means no Cloudinary config or no public IDs.
+const destroyManyByPublicIds = async (publicIds) => {
+  const ids = Array.from(
+    new Set(
+      (Array.isArray(publicIds) ? publicIds : []).filter(
+        (id) => typeof id === "string" && id.trim()
+      )
+    )
+  );
+  if (!isConfigured() || ids.length === 0) {
+    return { deleted: 0, failed: 0, skipped: true };
+  }
+
+  let deleted = 0;
+  let failed = 0;
+  const chunkSize = 100;
+
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    try {
+      const result = await getClient().api.delete_resources(chunk, {
+        invalidate: true,
+      });
+      const deletedMap = result && result.deleted ? result.deleted : {};
+      for (const id of chunk) {
+        if (deletedMap[id] === "deleted") deleted += 1;
+        else failed += 1;
+      }
+    } catch {
+      failed += chunk.length;
+    }
+  }
+
+  return { deleted, failed };
+};
+
+module.exports = {
+  getConfig,
+  isConfigured,
+  signParams,
+  destroy,
+  publicIdFromUrl,
+  destroyByUrl,
+  destroyManyByPublicIds,
+};
