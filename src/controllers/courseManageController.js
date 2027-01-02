@@ -5,6 +5,9 @@ const Enrollment = require("../models/Enrollment");
 const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
+const { destroyByUrl, destroyManyByPublicIds } = require("../config/cloudinary");
+const { isHttpUrl, isObjectId } = require("../utils/validators");
+const { auditLog } = require("../utils/auditLog");
 
 // Only these fields can be edited
 const EDITABLE = ["title", "subject", "level", "fee", "description", "image", "coverUrl", "status"];
@@ -13,7 +16,7 @@ const EDITABLE = ["title", "subject", "level", "fee", "description", "image", "c
 const updateCourse = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Course not found" });
     }
 
@@ -24,27 +27,29 @@ const updateCourse = async (req, res) => {
 
     const body = req.body || {};
 
+    if (body.image !== undefined) {
+      if (typeof body.image !== "string") {
+        return res.status(400).json({ message: "image must be a string" });
+      }
+      const trimmedImage = body.image.trim();
+      if (trimmedImage !== "" && !isHttpUrl(trimmedImage)) {
+        return res.status(400).json({ message: "image must be a valid http(s) URL" });
+      }
+      body.image = trimmedImage;
+    }
+
     if (body.coverUrl !== undefined) {
       if (typeof body.coverUrl !== "string") {
         return res.status(400).json({ message: "coverUrl must be a string" });
       }
       const trimmedCover = body.coverUrl.trim();
-      if (trimmedCover !== "") {
-        let parsed;
-        try {
-          parsed = new URL(trimmedCover);
-        } catch {
-          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
-        }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
-        }
-        if (trimmedCover.length > 500) {
-          return res.status(400).json({ message: "coverUrl must be at most 500 characters" });
-        }
+      if (trimmedCover !== "" && !isHttpUrl(trimmedCover)) {
+        return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
       }
       body.coverUrl = trimmedCover;
     }
+
+    const oldCoverUrl = typeof course.coverUrl === "string" ? course.coverUrl : "";
 
     for (const field of EDITABLE) {
       if (body[field] !== undefined) course[field] = body[field];
@@ -52,6 +57,15 @@ const updateCourse = async (req, res) => {
     if (typeof course.title === "string") course.title = course.title.trim();
 
     await course.save();
+
+    if (
+      body.coverUrl !== undefined &&
+      oldCoverUrl &&
+      oldCoverUrl !== course.coverUrl
+    ) {
+      await destroyByUrl(oldCoverUrl);
+    }
+
     res.json({ course });
   } catch (error) {
     if (error.name === "ValidationError") {
@@ -67,7 +81,7 @@ const updateCourse = async (req, res) => {
 const deleteCourse = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Course not found" });
     }
 
@@ -90,12 +104,33 @@ const deleteCourse = async (req, res) => {
       });
     }
 
+    const unfinishedAttempts = examIds.length
+      ? await Attempt.find({ exam: { $in: examIds } }).select("photos")
+      : [];
+    const publicIds = [];
+    for (const attempt of unfinishedAttempts) {
+      for (const photo of attempt.photos || []) {
+        if (photo && photo.publicId) publicIds.push(photo.publicId);
+      }
+    }
+
+    await destroyManyByPublicIds(publicIds);
+    if (course.coverUrl) {
+      await destroyByUrl(course.coverUrl);
+    }
+
     await Attempt.deleteMany({ exam: { $in: examIds } }); // unfinished attempts only
     await Question.deleteMany({ exam: { $in: examIds } });
     await Exam.deleteMany({ _id: { $in: examIds } });
     await Lesson.deleteMany({ course: course._id });
     await Enrollment.deleteMany({ course: course._id });
     await course.deleteOne();
+
+    auditLog(req, "course.delete", course._id, {
+      exams: examIds.length,
+      unfinishedAttempts: unfinishedAttempts.length,
+      photos: publicIds.length,
+    });
 
     res.json({ message: "Course deleted" });
   } catch (error) {

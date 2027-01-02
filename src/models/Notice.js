@@ -30,4 +30,6 @@ const noticeSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+noticeSchema.index({ isVisible: 1, isImportant: -1, createdAt: -1 });
+
 module.exports = mongoose.model("Notice", noticeSchema);

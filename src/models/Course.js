@@ -1,4 +1,8 @@
 const mongoose = require("mongoose");
+const { isHttpUrl } = require("../utils/validators");
+
+const isOptionalHttpUrl = (value) =>
+  value === "" || value === undefined || value === null || isHttpUrl(value);
 
 const courseSchema = new mongoose.Schema(
   {
@@ -30,7 +34,13 @@ const courseSchema = new mongoose.Schema(
     },
     image: {
       type: String,
+      trim: true,
       default: "",
+      maxlength: 500,
+      validate: {
+        validator: isOptionalHttpUrl,
+        message: "image must be a valid http(s) URL",
+      },
     },
     coverUrl: {
       type: String,
@@ -38,15 +48,7 @@ const courseSchema = new mongoose.Schema(
       default: "",
       maxlength: 500,
       validate: {
-        validator(value) {
-          if (value === "" || value === undefined || value === null) return true;
-          try {
-            const parsed = new URL(value);
-            return parsed.protocol === "http:" || parsed.protocol === "https:";
-          } catch {
-            return false;
-          }
-        },
+        validator: isOptionalHttpUrl,
         message: "coverUrl must be a valid http(s) URL",
       },
     },

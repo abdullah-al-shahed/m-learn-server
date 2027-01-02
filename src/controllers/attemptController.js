@@ -3,6 +3,7 @@ const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
 const { GRACE_MS, finalizeAttempt, finalizeIfExpired } = require("../utils/attemptFinalize");
+const { isObjectId } = require("../utils/validators");
 
 const MAX_ANSWER_LENGTH = 2000;
 // Fisher-Yates shuffle (returns a new array)
@@ -71,7 +72,7 @@ const summarize = (attempt) => ({
 const startExam = async (req, res) => {
   try {
     const { examId } = req.params;
-    if (!mongoose.isValidObjectId(examId)) {
+    if (!isObjectId(examId)) {
       return res.status(404).json({ message: "Exam not found" });
     }
 
@@ -158,7 +159,7 @@ const startExam = async (req, res) => {
 const saveAnswers = async (req, res) => {
   try {
     const { attemptId } = req.params;
-    if (!mongoose.isValidObjectId(attemptId)) {
+    if (!isObjectId(attemptId)) {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
@@ -231,7 +232,7 @@ const saveAnswers = async (req, res) => {
 const submitAttempt = async (req, res) => {
   try {
     const { attemptId } = req.params;
-    if (!mongoose.isValidObjectId(attemptId)) {
+    if (!isObjectId(attemptId)) {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
@@ -259,7 +260,8 @@ const submitAttempt = async (req, res) => {
       return res.status(400).json({ message: "Add at least one photo of your answer sheet" });
     }
 
-    const done = await finalizeAttempt(attempt);
+    const submittedAt = deadlinePassed ? attempt.endsAt : new Date();
+    const done = await finalizeAttempt(attempt, submittedAt);
     res.json({ message: "Submitted", result: summarize(done) });
   } catch (error) {
     console.error("Submit attempt error:", error);

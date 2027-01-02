@@ -76,5 +76,6 @@ const userSchema = new mongoose.Schema(
 
 // Keeps the admin student list (sorted by lastActiveAt descending) fast
 userSchema.index({ lastActiveAt: -1 });
+userSchema.index({ role: 1, isBlocked: 1, lastActiveAt: -1 });
 
 module.exports = mongoose.model("User", userSchema);

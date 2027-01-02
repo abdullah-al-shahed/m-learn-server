@@ -7,6 +7,7 @@ const {
   finalizeExpiredForStudent,
   finalizeExpiredForExam,
 } = require("../utils/attemptFinalize");
+const { isObjectId } = require("../utils/validators");
 
 // null while short answers are still waiting for the teacher
 const passedOf = (score, passMarks, needsReview) =>
@@ -30,6 +31,7 @@ const toReviewPhoto = (photo) => ({
 // Detailed result of one attempt
 const buildResult = async (attempt, showCorrect) => {
   const exam = await Exam.findById(attempt.exam).select("title passMarks endAt");
+  if (!exam) return null;
   const questions = await Question.find({ _id: { $in: attempt.questionOrder } });
   const byId = new Map(questions.map((q) => [String(q._id), q]));
 
@@ -49,7 +51,8 @@ const buildResult = async (attempt, showCorrect) => {
           ? null
           : 0;
       } else {
-        const isCorrect = String(yourAnswer).trim().toLowerCase() === q.correctAnswer;
+        const expected = String(q.correctAnswer ?? "").trim().toLowerCase();
+        const isCorrect = String(yourAnswer).trim().toLowerCase() === expected;
         marksObtained = isCorrect ? q.marks : 0;
       }
 
@@ -80,6 +83,7 @@ const buildResult = async (attempt, showCorrect) => {
 
 const buildWrittenResult = async (attempt) => {
   const exam = await Exam.findById(attempt.exam).select("title passMarks totalMarks kind");
+  if (!exam) return null;
   const marked = !attempt.needsReview;
 
   return {
@@ -113,6 +117,7 @@ const getMyAttempts = async (req, res) => {
     })
       .populate("exam", "title passMarks kind")
       .sort({ submittedAt: -1 })
+      .limit(1000)
       .select("exam score totalMarks needsReview submittedAt");
 
     const results = attempts.map((a) => ({
@@ -137,7 +142,7 @@ const getMyAttempts = async (req, res) => {
 const getMyResult = async (req, res) => {
   try {
     const { attemptId } = req.params;
-    if (!mongoose.isValidObjectId(attemptId)) {
+    if (!isObjectId(attemptId)) {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
@@ -156,12 +161,19 @@ const getMyResult = async (req, res) => {
     }
 
     const exam = await Exam.findById(attempt.exam).select("endAt kind");
-    if (exam && exam.kind === "written") {
-      return res.json(await buildWrittenResult(attempt));
+    if (!exam) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+    if (exam.kind === "written") {
+      const written = await buildWrittenResult(attempt);
+      if (!written) return res.status(404).json({ message: "Exam not found" });
+      return res.json(written);
     }
 
     const showCorrect = new Date() >= exam.endAt;
-    res.json(await buildResult(attempt, showCorrect));
+    const result = await buildResult(attempt, showCorrect);
+    if (!result) return res.status(404).json({ message: "Exam not found" });
+    res.json(result);
   } catch (error) {
     console.error("Get result error:", error);
     res.status(500).json({ message: "Something went wrong" });
@@ -172,7 +184,7 @@ const getMyResult = async (req, res) => {
 const getExamAttempts = async (req, res) => {
   try {
     const { examId } = req.params;
-    if (!mongoose.isValidObjectId(examId)) {
+    if (!isObjectId(examId)) {
       return res.status(404).json({ message: "Exam not found" });
     }
 
@@ -189,6 +201,7 @@ const getExamAttempts = async (req, res) => {
     const attempts = await Attempt.find(filter)
       .populate("student", "name phone email studentId")
       .sort({ score: -1 })
+      .limit(1000)
       .select("student score totalMarks needsReview submittedAt photos");
 
     const results = attempts.map((a) => ({
@@ -214,7 +227,7 @@ const getExamAttempts = async (req, res) => {
 const reviewAttempt = async (req, res) => {
   try {
     const { attemptId } = req.params;
-    if (!mongoose.isValidObjectId(attemptId)) {
+    if (!isObjectId(attemptId)) {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
@@ -233,7 +246,10 @@ const reviewAttempt = async (req, res) => {
     }
 
     const exam = await Exam.findById(attempt.exam).select("title kind questionPaperUrl totalMarks passMarks endAt");
-    if (exam && exam.kind === "written") {
+    if (!exam) {
+      return res.status(404).json({ message: "Exam not found" });
+    }
+    if (exam.kind === "written") {
       return res.json({
         attemptId: attempt._id,
         kind: "written",
@@ -257,6 +273,7 @@ const reviewAttempt = async (req, res) => {
     }
 
     const result = await buildResult(attempt, true);
+    if (!result) return res.status(404).json({ message: "Exam not found" });
     res.json({ student: attempt.student, ...result });
   } catch (error) {
     console.error("Review attempt error:", error);
@@ -268,7 +285,7 @@ const reviewAttempt = async (req, res) => {
 const setShortMarks = async (req, res) => {
   try {
     const { attemptId } = req.params;
-    if (!mongoose.isValidObjectId(attemptId)) {
+    if (!isObjectId(attemptId)) {
       return res.status(404).json({ message: "Attempt not found" });
     }
 
@@ -342,7 +359,7 @@ const setShortMarks = async (req, res) => {
 const setWrittenMarks = async (req, res) => {
   try {
     const { attemptId } = req.params;
-    if (!mongoose.isValidObjectId(attemptId)) {
+    if (!isObjectId(attemptId)) {
       return res.status(404).json({ message: "Attempt not found" });
     }
 

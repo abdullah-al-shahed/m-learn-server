@@ -1,13 +1,14 @@
 const mongoose = require("mongoose");
 const Course = require("../models/Course");
 const Enrollment = require("../models/Enrollment");
+const { isObjectId } = require("../utils/validators");
 
 // Student: apply to a course
 const applyToCourse = async (req, res) => {
   try {
     const { courseId } = req.body || {};
 
-    if (!mongoose.isValidObjectId(courseId)) {
+    if (!isObjectId(courseId)) {
       return res.status(400).json({ message: "A valid courseId is required" });
     }
 
@@ -59,22 +60,21 @@ const getMyEnrollments = async (req, res) => {
     res.status(500).json({ message: "Something went wrong" });
   }
 };
-//======================
-
 
 // Admin: list all applications, optional filters ?status=pending&course=ID
 const getAllEnrollments = async (req, res) => {
   try {
     const filter = {};
     if (req.query.status) filter.status = String(req.query.status);
-    if (req.query.course && mongoose.isValidObjectId(String(req.query.course))) {
+    if (req.query.course && isObjectId(String(req.query.course))) {
       filter.course = String(req.query.course);
     }
 
     const enrollments = await Enrollment.find(filter)
       .populate("student", "name email phone guardianPhone")
       .populate("course", "title subject level fee")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(1000);
 
     res.json({ count: enrollments.length, enrollments });
   } catch (error) {
@@ -87,7 +87,7 @@ const getAllEnrollments = async (req, res) => {
 const updateEnrollment = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Enrollment not found" });
     }
 
@@ -115,7 +115,7 @@ const updateEnrollment = async (req, res) => {
     }
 
     const enrollment = await Enrollment.findByIdAndUpdate(id, update, {
-      new: true,
+      returnDocument: "after",
     });
     if (!enrollment) {
       return res.status(404).json({ message: "Enrollment not found" });

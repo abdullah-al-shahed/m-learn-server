@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
+const { isObjectId, toFiniteNumber } = require("../utils/validators");
 
 const LOCKED_CREATE_DELETE_MESSAGE =
   "This exam already has student attempts, questions cannot be added or removed";
@@ -31,6 +32,9 @@ const normalize = ({ type, options, correctAnswer }) => {
     if (cleaned.some((o) => !o)) {
       return { error: "Options cannot be empty" };
     }
+    if (cleaned.some((o) => o.length > 500)) {
+      return { error: "Each option must be at most 500 characters" };
+    }
     const index = Number(correctAnswer);
     if (!Number.isInteger(index) || index < 0 || index >= cleaned.length) {
       return {
@@ -50,9 +54,13 @@ const normalize = ({ type, options, correctAnswer }) => {
   }
 
   if (type === "short") {
+    const answer = correctAnswer ? String(correctAnswer).trim() : "";
+    if (answer.length > 200) {
+      return { error: "correctAnswer must be at most 200 characters" };
+    }
     return {
       options: [],
-      correctAnswer: correctAnswer ? String(correctAnswer).trim() : "",
+      correctAnswer: answer,
     };
   }
 
@@ -60,7 +68,7 @@ const normalize = ({ type, options, correctAnswer }) => {
 };
 
 const findExam = async (examId) => {
-  if (!mongoose.isValidObjectId(examId)) return null;
+  if (!isObjectId(examId)) return null;
   return Exam.findById(examId);
 };
 
@@ -88,6 +96,18 @@ const createQuestion = async (req, res) => {
     if (!text || !type) {
       return res.status(400).json({ message: "Text and type are required" });
     }
+    if (typeof text !== "string" || text.trim().length > 2000) {
+      return res.status(400).json({ message: "Question text must be at most 2000 characters" });
+    }
+
+    let questionMarks;
+    if (marks !== undefined) {
+      const parsed = toFiniteNumber(marks);
+      if (parsed === null || parsed <= 0 || parsed > 1000) {
+        return res.status(400).json({ message: "marks must be greater than 0 and at most 1000" });
+      }
+      questionMarks = parsed;
+    }
 
     const cleaned = normalize({ type, options, correctAnswer });
     if (cleaned.error) {
@@ -100,7 +120,7 @@ const createQuestion = async (req, res) => {
       type,
       options: cleaned.options,
       correctAnswer: cleaned.correctAnswer,
-      marks,
+      marks: questionMarks,
     });
 
     await recalcTotalMarks(exam._id);
@@ -137,7 +157,7 @@ const getExamQuestions = async (req, res) => {
 const updateQuestion = async (req, res) => {
   try {
     const { examId, id } = req.params;
-    if (!mongoose.isValidObjectId(examId) || !mongoose.isValidObjectId(id)) {
+    if (!isObjectId(examId) || !isObjectId(id)) {
       return res.status(404).json({ message: "Question not found" });
     }
 
@@ -196,8 +216,19 @@ const updateQuestion = async (req, res) => {
     question.type = body.type ?? question.type;
     question.options = cleaned.options;
     question.correctAnswer = cleaned.correctAnswer;
-    if (body.text !== undefined) question.text = body.text;
-    if (body.marks !== undefined) question.marks = body.marks;
+    if (body.text !== undefined) {
+      if (typeof body.text !== "string" || body.text.trim().length > 2000) {
+        return res.status(400).json({ message: "Question text must be at most 2000 characters" });
+      }
+      question.text = body.text;
+    }
+    if (body.marks !== undefined) {
+      const parsed = toFiniteNumber(body.marks);
+      if (parsed === null || parsed <= 0 || parsed > 1000) {
+        return res.status(400).json({ message: "marks must be greater than 0 and at most 1000" });
+      }
+      question.marks = parsed;
+    }
 
     await question.save();
     await recalcTotalMarks(examId);
@@ -216,7 +247,7 @@ const updateQuestion = async (req, res) => {
 const deleteQuestion = async (req, res) => {
   try {
     const { examId, id } = req.params;
-    if (!mongoose.isValidObjectId(examId) || !mongoose.isValidObjectId(id)) {
+    if (!isObjectId(examId) || !isObjectId(id)) {
       return res.status(404).json({ message: "Question not found" });
     }
 

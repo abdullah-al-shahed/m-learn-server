@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { isObjectId } = require("./validators");
 
 // Shared admin CRUD for reviews, faqs and notices
 const createCrud = ({
@@ -52,7 +53,7 @@ const createCrud = ({
   const update = async (req, res) => {
     try {
       const { id } = req.params;
-      if (!mongoose.isValidObjectId(id)) {
+      if (!isObjectId(id)) {
         return res.status(404).json({ message: `${label} not found` });
       }
 
@@ -66,7 +67,7 @@ const createCrud = ({
       const doc = await Model.findByIdAndUpdate(
         id,
         { $set: data },
-        { new: true, runValidators: true }
+        { returnDocument: "after", runValidators: true }
       ).lean();
       if (!doc) {
         return res.status(404).json({ message: `${label} not found` });
@@ -85,7 +86,7 @@ const createCrud = ({
   const remove = async (req, res) => {
     try {
       const { id } = req.params;
-      if (!mongoose.isValidObjectId(id)) {
+      if (!isObjectId(id)) {
         return res.status(404).json({ message: `${label} not found` });
       }
 

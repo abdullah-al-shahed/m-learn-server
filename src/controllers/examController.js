@@ -4,21 +4,13 @@ const Exam = require("../models/Exam");
 const Attempt = require("../models/Attempt");
 const Question = require("../models/Question");
 const { destroyManyByPublicIds } = require("../config/cloudinary");
+const { isHttpUrl, isObjectId, toFiniteNumber } = require("../utils/validators");
+const { auditLog } = require("../utils/auditLog");
 
 // Returns a Date, or null if the value is not a valid date
 const toDate = (value) => {
   const date = new Date(value);
   return isNaN(date.getTime()) ? null : date;
-};
-
-const isHttpUrl = (value) => {
-  if (typeof value !== "string" || !value.trim()) return false;
-  try {
-    const parsed = new URL(value.trim());
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
 };
 
 const parseKind = (value) => {
@@ -68,10 +60,7 @@ const createExam = async (req, res) => {
     let courseId = null;
     if (course) {
       courseId = String(course);
-      if (
-        !mongoose.isValidObjectId(courseId) ||
-        !(await Course.exists({ _id: courseId }))
-      ) {
+      if (!isObjectId(courseId) || !(await Course.exists({ _id: courseId }))) {
         return res.status(404).json({ message: "Course not found" });
       }
     }
@@ -87,6 +76,29 @@ const createExam = async (req, res) => {
         .json({ message: "End time must be after start time" });
     }
 
+    const duration = toFiniteNumber(durationMin);
+    if (duration === null || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
+      return res.status(400).json({ message: "durationMin must be an integer between 1 and 1440" });
+    }
+
+    let limitValue;
+    if (attemptLimit !== undefined) {
+      const parsedLimit = toFiniteNumber(attemptLimit);
+      if (parsedLimit === null || !Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 20) {
+        return res.status(400).json({ message: "attemptLimit must be an integer between 1 and 20" });
+      }
+      limitValue = parsedLimit;
+    }
+
+    let passValue;
+    if (passMarks !== undefined) {
+      const parsedPass = toFiniteNumber(passMarks);
+      if (parsedPass === null || parsedPass < 0) {
+        return res.status(400).json({ message: "passMarks must be a non-negative number" });
+      }
+      passValue = parsedPass;
+    }
+
     const payload = {
       title,
       kind: examKind,
@@ -95,9 +107,9 @@ const createExam = async (req, res) => {
       courseName: courseId ? undefined : label,
       startAt: start,
       endAt: end,
-      durationMin,
-      passMarks,
-      attemptLimit,
+      durationMin: duration,
+      passMarks: passValue,
+      attemptLimit: limitValue,
     };
 
     if (examKind === "written") {
@@ -106,9 +118,12 @@ const createExam = async (req, res) => {
           message: "questionPaperUrl must be a valid http(s) URL",
         });
       }
-      const marks = Number(totalMarks);
-      if (!Number.isFinite(marks) || marks <= 0) {
-        return res.status(400).json({ message: "totalMarks must be greater than 0" });
+      const marks = toFiniteNumber(totalMarks);
+      if (marks === null || marks <= 0 || marks > 10000) {
+        return res.status(400).json({ message: "totalMarks must be greater than 0 and at most 10000" });
+      }
+      if (passValue !== undefined && passValue > marks) {
+        return res.status(400).json({ message: "passMarks must be at most totalMarks" });
       }
       if (instructions !== undefined && typeof instructions !== "string") {
         return res.status(400).json({ message: "instructions must be a string" });
@@ -166,6 +181,7 @@ const getAllExamsAdmin = async (req, res) => {
   try {
     const exams = await Exam.find()
       .sort({ startAt: -1 })
+      .limit(1000)
       .populate("course", "title");
 
     res.json({ count: exams.length, exams });
@@ -179,7 +195,7 @@ const getAllExamsAdmin = async (req, res) => {
 const updateExam = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Exam not found" });
     }
 
@@ -189,9 +205,9 @@ const updateExam = async (req, res) => {
     }
 
     const body = req.body || {};
+    const hasAttempts = Boolean(await Attempt.exists({ exam: exam._id }));
 
     if (body.kind !== undefined && body.kind !== exam.kind) {
-      const hasAttempts = await Attempt.exists({ exam: exam._id });
       if (hasAttempts) {
         return res.status(400).json({ message: "Exam kind cannot be changed after attempts exist" });
       }
@@ -201,10 +217,40 @@ const updateExam = async (req, res) => {
       exam.kind = body.kind;
     }
 
-    const allowed = ["title", "durationMin", "passMarks", "attemptLimit", "isPublished"];
-    allowed.forEach((key) => {
-      if (body[key] !== undefined) exam[key] = body[key];
-    });
+    if (body.totalMarks !== undefined && hasAttempts) {
+      const incomingMarks = toFiniteNumber(body.totalMarks);
+      if (incomingMarks === null || incomingMarks !== Number(exam.totalMarks)) {
+        return res.status(409).json({
+          message: "This exam already has student attempts, total marks cannot be changed",
+          code: "EXAM_LOCKED",
+        });
+      }
+    }
+
+    if (body.title !== undefined) exam.title = body.title;
+    if (body.isPublished !== undefined) exam.isPublished = body.isPublished;
+
+    if (body.durationMin !== undefined) {
+      const duration = toFiniteNumber(body.durationMin);
+      if (duration === null || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
+        return res.status(400).json({ message: "durationMin must be an integer between 1 and 1440" });
+      }
+      exam.durationMin = duration;
+    }
+    if (body.attemptLimit !== undefined) {
+      const limitValue = toFiniteNumber(body.attemptLimit);
+      if (limitValue === null || !Number.isInteger(limitValue) || limitValue < 1 || limitValue > 20) {
+        return res.status(400).json({ message: "attemptLimit must be an integer between 1 and 20" });
+      }
+      exam.attemptLimit = limitValue;
+    }
+    if (body.passMarks !== undefined) {
+      const passValue = toFiniteNumber(body.passMarks);
+      if (passValue === null || passValue < 0) {
+        return res.status(400).json({ message: "passMarks must be a non-negative number" });
+      }
+      exam.passMarks = passValue;
+    }
 
     if (body.startAt !== undefined) {
       const start = toDate(body.startAt);
@@ -238,9 +284,9 @@ const updateExam = async (req, res) => {
         exam.maxPhotos = max;
       }
       if (body.totalMarks !== undefined) {
-        const marks = Number(body.totalMarks);
-        if (!Number.isFinite(marks) || marks <= 0) {
-          return res.status(400).json({ message: "totalMarks must be greater than 0" });
+        const marks = toFiniteNumber(body.totalMarks);
+        if (marks === null || marks <= 0 || marks > 10000) {
+          return res.status(400).json({ message: "totalMarks must be greater than 0 and at most 10000" });
         }
         exam.totalMarks = marks;
       }
@@ -261,6 +307,10 @@ const updateExam = async (req, res) => {
         return res.status(400).json({ message: "maxPhotos is only for written exams" });
       }
       // totalMarks for MCQ exams is calculated from questions; ignore if sent
+    }
+
+    if (exam.totalMarks > 0 && exam.passMarks > exam.totalMarks) {
+      return res.status(400).json({ message: "passMarks must be at most totalMarks" });
     }
 
     if (exam.endAt <= exam.startAt) {
@@ -301,7 +351,7 @@ const getExamUsage = async (examId) => {
 const getExamUsageController = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Exam not found" });
     }
     const exam = await Exam.exists({ _id: id });
@@ -319,7 +369,7 @@ const getExamUsageController = async (req, res) => {
 const deleteExam = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Exam not found" });
     }
 
@@ -351,6 +401,13 @@ const deleteExam = async (req, res) => {
     await Attempt.deleteMany({ exam: exam._id });
     await Question.deleteMany({ exam: exam._id });
     await exam.deleteOne();
+
+    auditLog(req, "exam.delete", exam._id, {
+      attempts: usage.attempts,
+      questions: usage.questions,
+      photos: usage.photos,
+      force: req.query.force === "true",
+    });
 
     res.json({
       message: "Exam deleted",

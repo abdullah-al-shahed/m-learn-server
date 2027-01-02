@@ -10,7 +10,7 @@ const connectDB = async () => {
 
   if (!global.__mLearnMongoosePromise) {
     global.__mLearnMongoosePromise = mongoose
-      .connect(uri, { serverSelectionTimeoutMS: 10000 })
+      .connect(uri, { serverSelectionTimeoutMS: 10000, maxPoolSize: 5 })
       .then((conn) => {
         console.log(`MongoDB connected: ${conn.connection.host}`);
         return conn;

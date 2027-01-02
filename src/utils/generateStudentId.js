@@ -5,7 +5,7 @@ const generateStudentId = async () => {
   const counter = await Counter.findOneAndUpdate(
     { _id: "studentId" },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   );
   return `MLA-${String(counter.seq).padStart(4, "0")}`;
 };

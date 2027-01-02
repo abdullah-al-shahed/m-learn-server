@@ -12,7 +12,7 @@ const questionSchema = new mongoose.Schema(
       type: String,
       required: [true, "Question text is required"],
       trim: true,
-      maxlength: 1000,
+      maxlength: 2000,
     },
     type: {
       type: String,
@@ -33,6 +33,7 @@ const questionSchema = new mongoose.Schema(
     marks: {
       type: Number,
       min: 0,
+      max: 1000,
       default: 1,
     },
   },

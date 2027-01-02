@@ -18,14 +18,14 @@ const listResources = async (req, res) => {
       filter.subject = String(req.query.subject).trim();
     }
 
-    const search = String(req.query.search || "").trim();
+    const search = String(req.query.search || "").trim().slice(0, 100);
     if (search) {
       const regex = new RegExp(escapeRegex(search), "i");
       filter.$or = [{ title: regex }, { subject: regex }];
     }
 
     const [resources, subjects] = await Promise.all([
-      Resource.find(filter).sort({ createdAt: -1 }).lean(),
+      Resource.find(filter).sort({ createdAt: -1 }).limit(1000).lean(),
       Resource.distinct("subject", { isPublished: true, subject: { $ne: "" } }),
     ]);
 

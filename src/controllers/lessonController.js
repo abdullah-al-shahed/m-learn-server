@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Course = require("../models/Course");
 const Lesson = require("../models/Lesson");
+const { isHttpUrl, isObjectId, toFiniteNumber } = require("../utils/validators");
 
 // Accepts a plain 11-character ID or a YouTube link, returns the ID (or null)
 const extractYoutubeId = (input) => {
@@ -14,7 +15,7 @@ const extractYoutubeId = (input) => {
 };
 
 const findCourse = async (courseId) => {
-  if (!mongoose.isValidObjectId(courseId)) return null;
+  if (!isObjectId(courseId)) return null;
   return Course.findById(courseId);
 };
 
@@ -41,9 +42,14 @@ const createLesson = async (req, res) => {
 
     let lessonOrder;
     if (order !== undefined) {
-      lessonOrder = Number(order);
-      if (!Number.isFinite(lessonOrder)) {
-        return res.status(400).json({ message: "Order must be a number" });
+      lessonOrder = toFiniteNumber(order);
+      if (
+        lessonOrder === null ||
+        !Number.isInteger(lessonOrder) ||
+        lessonOrder < 0 ||
+        lessonOrder > 10000
+      ) {
+        return res.status(400).json({ message: "Order must be an integer between 0 and 10000" });
       }
     } else {
       const last = await Lesson.findOne({ course: course._id }).sort({
@@ -52,12 +58,23 @@ const createLesson = async (req, res) => {
       lessonOrder = last ? last.order + 1 : 1;
     }
 
+    let cleanPdfLink = "";
+    if (pdfLink !== undefined) {
+      if (typeof pdfLink !== "string") {
+        return res.status(400).json({ message: "pdfLink must be a string" });
+      }
+      cleanPdfLink = pdfLink.trim();
+      if (cleanPdfLink !== "" && !isHttpUrl(cleanPdfLink)) {
+        return res.status(400).json({ message: "pdfLink must be a valid http(s) URL" });
+      }
+    }
+
     const lesson = await Lesson.create({
       course: course._id,
       title,
       youtubeId,
       order: lessonOrder,
-      pdfLink,
+      pdfLink: cleanPdfLink,
     });
 
     res.status(201).json({ message: "Lesson created", lesson });

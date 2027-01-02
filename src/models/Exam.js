@@ -1,14 +1,5 @@
 const mongoose = require("mongoose");
-
-const isHttpUrl = (value) => {
-  if (typeof value !== "string" || !value) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
+const { isHttpUrl } = require("../utils/validators");
 
 const examSchema = new mongoose.Schema(
   {
@@ -69,10 +60,13 @@ const examSchema = new mongoose.Schema(
       type: Number,
       required: [true, "Duration is required"],
       min: 1,
+      max: 1440,
     },
     totalMarks: {
       type: Number,
       default: 0,
+      min: 0,
+      max: 10000,
     },
     passMarks: {
       type: Number,
@@ -82,6 +76,7 @@ const examSchema = new mongoose.Schema(
     attemptLimit: {
       type: Number,
       min: 1,
+      max: 20,
       default: 1,
     },
     isPublished: {
@@ -91,5 +86,8 @@ const examSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+examSchema.index({ isPublished: 1, startAt: 1 });
+examSchema.index({ course: 1 });
 
 module.exports = mongoose.model("Exam", examSchema);

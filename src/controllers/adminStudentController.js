@@ -5,6 +5,8 @@ const User = require("../models/User");
 const Attempt = require("../models/Attempt");
 const Enrollment = require("../models/Enrollment");
 const { destroyByUrl, destroyManyByPublicIds, publicIdFromUrl } = require("../config/cloudinary");
+const { isObjectId } = require("../utils/validators");
+const { auditLog } = require("../utils/auditLog");
 
 const ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 20;
@@ -47,7 +49,7 @@ const listStudents = async (req, res) => {
     if (status === "active") filter.isBlocked = { $ne: true };
     if (status === "blocked") filter.isBlocked = true;
 
-    const search = String(req.query.search || "").trim();
+    const search = String(req.query.search || "").trim().slice(0, 100);
     if (search) {
       const regex = new RegExp(escapeRegex(search), "i");
       filter.$or = ["name", "phone", "email", "studentId"].map((field) => ({
@@ -87,7 +89,7 @@ const listStudents = async (req, res) => {
 const setStudentBlocked = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Student not found" });
     }
 
@@ -119,12 +121,13 @@ const setStudentBlocked = async (req, res) => {
     const updated = await User.findOneAndUpdate(
       { _id: id, role: "student" },
       { $set: update },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     );
     if (!updated) {
       return res.status(404).json({ message: "Student not found" });
     }
 
+    auditLog(req, blocked ? "student.block" : "student.unblock", updated._id);
     res.json({ student: toStudent(updated) });
   } catch (error) {
     if (error.name === "ValidationError") {
@@ -138,7 +141,7 @@ const setStudentBlocked = async (req, res) => {
 const deleteStudentPhoto = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Student not found" });
     }
 
@@ -157,6 +160,7 @@ const deleteStudentPhoto = async (req, res) => {
       await student.save();
     }
 
+    auditLog(req, "student.photo.delete", student._id);
     res.json({ message: "Photo removed" });
   } catch (error) {
     console.error("Delete student photo error:", error);
@@ -178,7 +182,7 @@ const generateTemporaryPassword = () => {
 const resetStudentPassword = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Student not found" });
     }
 
@@ -198,6 +202,7 @@ const resetStudentPassword = async (req, res) => {
       { $set: { password: hashedPassword, mustChangePassword: true } }
     );
 
+    auditLog(req, "student.password.reset", student._id);
     res.set("Cache-Control", "no-store");
     res.json({
       temporaryPassword,
@@ -228,7 +233,7 @@ const getStudentUsage = async (studentId) => {
 const getStudentUsageController = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Student not found" });
     }
 
@@ -249,7 +254,7 @@ const getStudentUsageController = async (req, res) => {
 const deleteStudent = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Student not found" });
     }
 
@@ -287,6 +292,12 @@ const deleteStudent = async (req, res) => {
     await Attempt.updateMany({ markedBy: student._id }, { $unset: { markedBy: "" } });
     await Enrollment.deleteMany({ student: student._id });
     await student.deleteOne();
+
+    auditLog(req, "student.delete", student._id, {
+      attempts: attempts.length,
+      photos,
+      enrollments,
+    });
 
     res.json({
       message: "Student deleted",

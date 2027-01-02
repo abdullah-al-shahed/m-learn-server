@@ -1,19 +1,11 @@
 const mongoose = require("mongoose");
 const Resource = require("../models/Resource");
 const { adminResourceDto } = require("../utils/resourceDto");
+const { isHttpUrl, isObjectId } = require("../utils/validators");
 
 const EDITABLE_FIELDS = ["title", "description", "category", "subject", "url", "isPublished"];
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const validateHttpUrl = (value) => {
-  try {
-    const parsed = new URL(String(value || "").trim());
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch (error) {
-    return false;
-  }
-};
 
 const pickFields = (body) => {
   const data = {};
@@ -57,7 +49,7 @@ const validateData = (data, isCreate) => {
   }
 
   if (data.url !== undefined) {
-    if (typeof data.url !== "string" || !validateHttpUrl(data.url)) {
+    if (typeof data.url !== "string" || !isHttpUrl(data.url)) {
       return "URL must be a valid http(s) link";
     }
   }
@@ -77,13 +69,13 @@ const listResources = async (req, res) => {
       filter.category = String(req.query.category);
     }
 
-    const search = String(req.query.search || "").trim();
+    const search = String(req.query.search || "").trim().slice(0, 100);
     if (search) {
       const regex = new RegExp(escapeRegex(search), "i");
       filter.$or = [{ title: regex }, { subject: regex }];
     }
 
-    const resources = await Resource.find(filter).sort({ createdAt: -1 }).lean();
+    const resources = await Resource.find(filter).sort({ createdAt: -1 }).limit(1000).lean();
     res.json({ count: resources.length, resources: resources.map(adminResourceDto) });
   } catch (error) {
     console.error("List admin resources error:", error);
@@ -111,8 +103,8 @@ const createResource = async (req, res) => {
 const updateResource = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({ message: "Invalid resource id" });
+    if (!isObjectId(id)) {
+      return res.status(404).json({ message: "Resource not found" });
     }
 
     const data = pickFields(req.body || {});
@@ -125,7 +117,7 @@ const updateResource = async (req, res) => {
     const resource = await Resource.findByIdAndUpdate(
       id,
       { $set: data },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     ).lean();
 
     if (!resource) {
@@ -145,8 +137,8 @@ const updateResource = async (req, res) => {
 const deleteResource = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({ message: "Invalid resource id" });
+    if (!isObjectId(id)) {
+      return res.status(404).json({ message: "Resource not found" });
     }
 
     const resource = await Resource.findByIdAndDelete(id);

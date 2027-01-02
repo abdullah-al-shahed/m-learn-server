@@ -216,6 +216,11 @@ async function clearDemo() {
 }
 
 const run = async () => {
+  if (process.env.NODE_ENV === "production") {
+    console.error("Refusing to run demo seed script in production.");
+    process.exit(1);
+  }
+
   await mongoose.connect(process.env.MONGODB_URI);
 
   if (process.argv.includes("--clear")) {

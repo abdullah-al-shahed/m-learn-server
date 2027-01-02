@@ -2,9 +2,11 @@ const mongoose = require("mongoose");
 const Attempt = require("../models/Attempt");
 const Exam = require("../models/Exam");
 const { finalizeIfExpired } = require("../utils/attemptFinalize");
-const { getConfig, isConfigured, signParams, destroy } = require("../config/cloudinary");
+const { getConfig, isConfigured, signParams, destroy, publicIdFromUrl } = require("../config/cloudinary");
+const { isObjectId } = require("../utils/validators");
 
-const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = 15 * 1024 * 1024;
+const UNSAFE_PUBLIC_ID_CHARS = /[\\?#]/;
 
 const toPublicPhoto = (photo) => ({
   url: photo.url,
@@ -17,7 +19,7 @@ const toPublicPhoto = (photo) => ({
 
 const getOwnedWritableAttempt = async (req, res) => {
   const { attemptId } = req.params;
-  if (!mongoose.isValidObjectId(attemptId)) {
+  if (!isObjectId(attemptId)) {
     res.status(404).json({ message: "Attempt not found" });
     return null;
   }
@@ -115,13 +117,18 @@ const registerPhoto = async (req, res) => {
 
     const folder = `${config.folder}/answers/${attempt._id}`;
     const cleanPublicId = publicId.trim();
-    if (!cleanPublicId.startsWith(`${folder}/`)) {
+    if (
+      cleanPublicId.includes("..") ||
+      UNSAFE_PUBLIC_ID_CHARS.test(cleanPublicId) ||
+      !cleanPublicId.startsWith(`${folder}/`)
+    ) {
       return res.status(400).json({ message: "Invalid photo publicId" });
     }
 
+    const cleanUrl = url.trim();
     let parsed;
     try {
-      parsed = new URL(url.trim());
+      parsed = new URL(cleanUrl);
     } catch {
       return res.status(400).json({ message: "Invalid photo url" });
     }
@@ -129,14 +136,21 @@ const registerPhoto = async (req, res) => {
       return res.status(400).json({ message: "Invalid photo url" });
     }
     const hasCloudName = parsed.pathname.includes(`/${config.cloudName}/`);
-    const hasPublicId = parsed.pathname.includes(cleanPublicId);
-    if (!hasCloudName || !hasPublicId) {
+    if (!hasCloudName || publicIdFromUrl(cleanUrl) !== cleanPublicId) {
       return res.status(400).json({ message: "Invalid photo url" });
     }
 
-    const size = Number(bytes);
-    if (!Number.isFinite(size) || size < 0 || size > MAX_BYTES) {
-      return res.status(400).json({ message: "Photo is too large" });
+    const size = typeof bytes === "number" ? bytes : Number(bytes);
+    if (
+      bytes === undefined ||
+      bytes === null ||
+      bytes === "" ||
+      typeof bytes === "boolean" ||
+      !Number.isFinite(size) ||
+      size <= 0 ||
+      size > MAX_BYTES
+    ) {
+      return res.status(400).json({ message: "Invalid photo data" });
     }
 
     if ((attempt.photos || []).some((p) => p.publicId === cleanPublicId)) {
@@ -144,7 +158,7 @@ const registerPhoto = async (req, res) => {
     }
 
     const photo = {
-      url: url.trim(),
+      url: cleanUrl,
       publicId: cleanPublicId,
       width: Number.isFinite(Number(width)) ? Number(width) : undefined,
       height: Number.isFinite(Number(height)) ? Number(height) : undefined,
@@ -161,7 +175,7 @@ const registerPhoto = async (req, res) => {
         [`photos.${maxPhotos - 1}`]: { $exists: false },
       },
       { $push: { photos: photo } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!updated) {
@@ -208,7 +222,7 @@ const deletePhoto = async (req, res) => {
     const updated = await Attempt.findOneAndUpdate(
       { _id: attempt._id, student: req.user._id, status: "in_progress" },
       { $pull: { photos: { publicId } } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!updated) {

@@ -1,18 +1,10 @@
 const mongoose = require("mongoose");
 const { DEFAULT_SETTINGS } = require("../utils/siteSettings");
+const { isHttpUrl } = require("../utils/validators");
 
-const isOptionalUrl = (value) =>
-  value === "" || /^https?:\/\//i.test(String(value || ""));
+const isOptionalUrl = (value) => value === "" || isHttpUrl(value);
 
-const isStrictOptionalUrl = (value) => {
-  if (value === "") return true;
-  try {
-    const parsed = new URL(String(value));
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
+const isStrictOptionalUrl = (value) => value === "" || isHttpUrl(value);
 
 const isOptionalHref = (value) => {
   if (value === "") return true;

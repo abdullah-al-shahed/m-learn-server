@@ -28,5 +28,7 @@ const enrollmentSchema = new mongoose.Schema(
 
 // One student can apply to a course only once
 enrollmentSchema.index({ student: 1, course: 1 }, { unique: true });
+enrollmentSchema.index({ course: 1 });
+enrollmentSchema.index({ status: 1, createdAt: -1 });
 
 module.exports = mongoose.model("Enrollment", enrollmentSchema);

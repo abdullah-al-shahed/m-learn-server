@@ -56,6 +56,21 @@ const publicIdFromUrl = (value) => {
 };
 
 const destroyByUrl = async (url) => {
+  if (!isConfigured() || typeof url !== "string" || !url.trim()) return null;
+  const { cloudName } = getConfig();
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname !== "res.cloudinary.com" ||
+      !cloudName ||
+      !parsed.pathname.includes(`/${cloudName}/`)
+    ) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
   const publicId = publicIdFromUrl(url);
   if (!publicId) return null;
   try {
@@ -70,9 +85,9 @@ const destroyByUrl = async (url) => {
 const destroyManyByPublicIds = async (publicIds) => {
   const ids = Array.from(
     new Set(
-      (Array.isArray(publicIds) ? publicIds : []).filter(
-        (id) => typeof id === "string" && id.trim()
-      )
+      (Array.isArray(publicIds) ? publicIds : [])
+        .map((id) => (typeof id === "string" ? id.trim() : ""))
+        .filter(Boolean)
     )
   );
   if (!isConfigured() || ids.length === 0) {

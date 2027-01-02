@@ -59,7 +59,9 @@ const attemptSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-attemptSchema.index({ student: 1, exam: 1 });
+attemptSchema.index({ student: 1, status: 1, submittedAt: -1 });
+attemptSchema.index({ exam: 1, status: 1, score: -1 });
+attemptSchema.index({ status: 1, needsReview: 1 });
 attemptSchema.index({ status: 1, endsAt: 1 });
 attemptSchema.index({ student: 1, status: 1, endsAt: 1 });
 attemptSchema.index({ exam: 1, status: 1, endsAt: 1 });

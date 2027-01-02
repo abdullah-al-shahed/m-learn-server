@@ -1,5 +1,5 @@
 const express = require("express");
-const { protect, authorize } = require("../middleware/authMiddleware"); // copy the exact line from statsRoutes.js
+const { protect, authorize } = require("../middleware/authMiddleware");
 const { updateLesson, deleteLesson } = require("../controllers/lessonManageController");
 
 const router = express.Router();

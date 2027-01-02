@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const Course = require("../models/Course");
+const { isHttpUrl, isObjectId } = require("../utils/validators");
 
 // Admin only: create a course
 const createCourse = async (req, res) => {
@@ -13,24 +14,23 @@ const createCourse = async (req, res) => {
         .json({ message: "Title and subject are required" });
     }
 
+    if (image !== undefined) {
+      if (typeof image !== "string") {
+        return res.status(400).json({ message: "image must be a string" });
+      }
+      const trimmedImage = image.trim();
+      if (trimmedImage !== "" && !isHttpUrl(trimmedImage)) {
+        return res.status(400).json({ message: "image must be a valid http(s) URL" });
+      }
+    }
+
     if (coverUrl !== undefined) {
       if (typeof coverUrl !== "string") {
         return res.status(400).json({ message: "coverUrl must be a string" });
       }
       const trimmedCover = coverUrl.trim();
-      if (trimmedCover !== "") {
-        let parsed;
-        try {
-          parsed = new URL(trimmedCover);
-        } catch {
-          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
-        }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
-        }
-        if (trimmedCover.length > 500) {
-          return res.status(400).json({ message: "coverUrl must be at most 500 characters" });
-        }
+      if (trimmedCover !== "" && !isHttpUrl(trimmedCover)) {
+        return res.status(400).json({ message: "coverUrl must be a valid http(s) URL" });
       }
     }
 
@@ -40,7 +40,7 @@ const createCourse = async (req, res) => {
       level,
       fee,
       description,
-      image,
+      image: typeof image === "string" ? image.trim() : undefined,
       coverUrl: typeof coverUrl === "string" ? coverUrl.trim() : undefined,
       status,
       createdBy: req.user._id,
@@ -76,7 +76,7 @@ const getCourseById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isObjectId(id)) {
       return res.status(404).json({ message: "Course not found" });
     }
 
@@ -95,7 +95,7 @@ const getCourseById = async (req, res) => {
 // Admin: list all courses, including closed ones
 const getAllCoursesAdmin = async (req, res) => {
   try {
-    const courses = await Course.find().sort({ createdAt: -1 });
+    const courses = await Course.find().sort({ createdAt: -1 }).limit(1000);
     res.json({ count: courses.length, courses });
   } catch (error) {
     console.error("Get all courses error:", error);

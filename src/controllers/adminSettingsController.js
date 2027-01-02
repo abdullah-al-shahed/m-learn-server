@@ -1,5 +1,6 @@
 const SiteSettings = require("../models/SiteSettings");
 const { withDefaults } = require("../utils/siteSettings");
+const { isHttpUrl } = require("../utils/validators");
 
 const GROUPS = [
   "teacher",
@@ -60,16 +61,8 @@ const SCALAR_RULES = {
 
 const isPlainObject = (value) =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
-const isUrl = (value) => value === "" || /^https?:\/\//i.test(value);
-const isStrictUrl = (value) => {
-  if (value === "") return true;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
+const isUrl = (value) => value === "" || isHttpUrl(value);
+const isStrictUrl = (value) => value === "" || isHttpUrl(value);
 const isHref = (value) => {
   if (value === "") return true;
   if (value.startsWith("/") || value.startsWith("#")) return true;
@@ -251,7 +244,7 @@ const updateSettings = async (req, res) => {
     const doc = await SiteSettings.findOneAndUpdate(
       { key: "main" },
       { $set: set },
-      { upsert: true, new: true, runValidators: true }
+      { upsert: true, returnDocument: "after", runValidators: true }
     ).lean();
 
     res.json({ settings: withDefaults(doc) });

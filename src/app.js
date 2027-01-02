@@ -1,11 +1,14 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const crypto = require("crypto");
 const connectDB = require("./config/db");
 const { finalizeExpiredAttempts } = require("./utils/attemptFinalize");
 
 const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
 
 const parseOrigins = (value) =>
   String(value || "")
@@ -14,6 +17,11 @@ const parseOrigins = (value) =>
     .filter(Boolean);
 
 const configuredOrigins = parseOrigins(process.env.CORS_ORIGINS);
+if (process.env.NODE_ENV === "production" && configuredOrigins.length === 0) {
+  console.warn(
+    "WARNING: CORS_ORIGINS is not set in production. Allowing requests from all origins."
+  );
+}
 const corsOptions = configuredOrigins.length
   ? {
       origin(origin, callback) {
@@ -46,8 +54,9 @@ const requireCronSecret = (req, res, next) => {
   next();
 };
 
+app.use(helmet());
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
 
 // Health check (no DB access)
 app.get("/api/health", (req, res) => {
@@ -57,7 +66,7 @@ app.get("/api/health", (req, res) => {
 // Optional backstop sweep for serverless environments (requires CRON_SECRET)
 app.get("/api/internal/sweep", requireCronSecret, async (req, res) => {
   try {
-    const finalized = await finalizeExpiredAttempts();
+    const finalized = await finalizeExpiredAttempts(new Date(), 200);
     res.json({ finalized });
   } catch (error) {
     console.error("Sweep error:", error);
@@ -67,7 +76,7 @@ app.get("/api/internal/sweep", requireCronSecret, async (req, res) => {
 
 app.post("/api/internal/sweep", requireCronSecret, async (req, res) => {
   try {
-    const finalized = await finalizeExpiredAttempts();
+    const finalized = await finalizeExpiredAttempts(new Date(), 200);
     res.json({ finalized });
   } catch (error) {
     console.error("Sweep error:", error);
@@ -114,5 +123,22 @@ app.use("/api/admin/notices", require("./routes/adminNoticeRoutes"));
 app.use("/api/admin/settings", require("./routes/adminSettingsRoutes"));
 app.use("/api/admin/resources", require("./routes/adminResourceRoutes"));
 app.use("/api/admin/uploads", require("./routes/adminUploadRoutes"));
+
+// JSON 404 for unknown API paths
+app.use("/api", (req, res) => {
+  res.status(404).json({ message: "Not found" });
+});
+
+// Final JSON error handler (never leaks stack traces or request bodies)
+app.use((err, req, res, next) => {
+  if (err && (err.type === "entity.parse.failed" || (err instanceof SyntaxError && err.status === 400 && "body" in err))) {
+    return res.status(400).json({ message: "Invalid JSON" });
+  }
+  if (err && (err.type === "entity.too.large" || err.status === 413)) {
+    return res.status(413).json({ message: "Request too large" });
+  }
+  console.error("Unhandled error:", err && err.message ? err.message : "Unknown error");
+  return res.status(500).json({ message: "Something went wrong" });
+});
 
 module.exports = app;
