@@ -1,4 +1,4 @@
-const crypto = require("crypto");
+﻿const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 const User = require("../models/User");
@@ -199,7 +199,10 @@ const resetStudentPassword = async (req, res) => {
 
     await User.updateOne(
       { _id: student._id, role: "student" },
-      { $set: { password: hashedPassword, mustChangePassword: true } }
+      {
+        $set: { password: hashedPassword, mustChangePassword: true },
+        $inc: { tokenVersion: 1 },
+      }
     );
 
     auditLog(req, "student.password.reset", student._id);

@@ -1,4 +1,4 @@
-const bcrypt = require("bcryptjs");
+﻿const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const generateStudentId = require("../utils/generateStudentId");
@@ -6,10 +6,31 @@ const BLOCKED_ACCOUNT_RESPONSE = require("../utils/blockedAccount");
 const { userDto } = require("../utils/userDto");
 const { AVATAR_KEYS } = require("../utils/avatars");
 const { getConfig, isConfigured, destroyByUrl } = require("../config/cloudinary");
+const { hit, peek, reset } = require("../utils/rateLimit");
 
 const MIN_PASSWORD_LENGTH = 6;
 const MIN_NAME_LENGTH = 2;
 const MAX_NAME_LENGTH = 60;
+const MAX_PASSWORD_BYTES = 72;
+const MAX_EMAIL_LENGTH = 100;
+const MAX_PHONE_LENGTH = 20;
+const MAX_NAME_INPUT_LENGTH = 80;
+
+const SIGNIN_ID_LIMIT = 8;
+const SIGNIN_IP_LIMIT = 60;
+const SIGNIN_WINDOW_SEC = 15 * 60;
+const SIGNUP_IP_LIMIT = Number.parseInt(process.env.RL_SIGNUP_MAX, 10) > 0
+  ? Number.parseInt(process.env.RL_SIGNUP_MAX, 10)
+  : 30;
+const SIGNUP_WINDOW_SEC = 60 * 60;
+const PASSWORD_USER_LIMIT = 10;
+const PASSWORD_WINDOW_SEC = 15 * 60;
+
+// Used to make sign-in timing less revealing when the account does not exist.
+const DUMMY_PASSWORD_HASH =
+  "$2b$10$CwTycUXWue0Thq9StjUM0uJ8lv7i9g8vQwQqk7q7j8u7n5rQ1mJmW";
+
+const getClientIp = (req) => req.ip || "unknown";
 
 const getNameError = (name) => {
   if (typeof name !== "string") return "Name is required";
@@ -26,8 +47,49 @@ const getPhoneError = (phone) => {
   }
   return null;
 };
+
+const getPasswordStringError = (password, requiredMessage) => {
+  if (typeof password !== "string" || !password) {
+    return requiredMessage;
+  }
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+    return "Password is too long";
+  }
+  return null;
+};
+
+const isValidEmail = (email) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+const normalizeIdentifier = (identifier) => {
+  const trimmed = String(identifier).trim();
+  if (trimmed.includes("@")) return trimmed.toLowerCase();
+  return trimmed;
+};
+
+const buildToken = (user) =>
+  jwt.sign(
+    { id: user._id, role: user.role, tv: user.tokenVersion ?? 0 },
+    process.env.JWT_SECRET,
+    {
+      expiresIn: process.env.JWT_EXPIRES_IN || "7d",
+      algorithm: "HS256",
+    }
+  );
+
 const signUp = async (req, res) => {
   try {
+    const ip = getClientIp(req);
+    const signupLimit = await hit(`signup:ip:${ip}`, SIGNUP_WINDOW_SEC);
+    if (signupLimit.count > SIGNUP_IP_LIMIT) {
+      res.set("Retry-After", String(signupLimit.retryAfterSec));
+      return res.status(429).json({
+        message: "Too many attempts. Please try again later.",
+        code: "RATE_LIMITED",
+        retryAfterSec: signupLimit.retryAfterSec,
+      });
+    }
+
     const { name, email, phone, guardianPhone, password } = req.body || {};
 
     if (!name || !email || !phone || !password) {
@@ -36,10 +98,36 @@ const signUp = async (req, res) => {
         .json({ message: "Name, email, phone and password are required" });
     }
 
+    if (typeof email !== "string" || typeof name !== "string" || typeof phone !== "string") {
+      return res
+        .status(400)
+        .json({ message: "Name, email, phone and password are required" });
+    }
+
+    const passwordError = getPasswordStringError(password, "Name, email, phone and password are required");
+    if (passwordError) {
+      const statusMessage = passwordError === "Password is too long"
+        ? passwordError
+        : "Name, email, phone and password are required";
+      return res.status(400).json({ message: statusMessage });
+    }
+
     const nameError = getNameError(name);
     if (nameError) return res.status(400).json({ message: nameError });
+    if (name.trim().length > MAX_NAME_INPUT_LENGTH) {
+      return res.status(400).json({ message: "Name must be between 2 and 60 characters" });
+    }
     const phoneError = getPhoneError(phone);
     if (phoneError) return res.status(400).json({ message: phoneError });
+
+    const trimmedEmail = String(email).toLowerCase().trim();
+    const trimmedPhone = String(phone).trim();
+    if (trimmedEmail.length > MAX_EMAIL_LENGTH || !isValidEmail(trimmedEmail)) {
+      return res.status(400).json({ message: "Invalid email" });
+    }
+    if (trimmedPhone.length > MAX_PHONE_LENGTH) {
+      return res.status(400).json({ message: "Invalid phone" });
+    }
 
     if (password.length < MIN_PASSWORD_LENGTH) {
       return res
@@ -48,12 +136,11 @@ const signUp = async (req, res) => {
     }
 
     const trimmedName = String(name).trim();
-    const trimmedPhone = String(phone).trim();
     const trimmedGuardianPhone =
       typeof guardianPhone === "string" ? guardianPhone.trim() : "";
 
     const existing = await User.findOne({
-      $or: [{ email: String(email).toLowerCase().trim() }, { phone: trimmedPhone }],
+      $or: [{ email: trimmedEmail }, { phone: trimmedPhone }],
     });
     if (existing) {
       return res
@@ -65,7 +152,7 @@ const signUp = async (req, res) => {
 
     const user = await User.create({
       name: trimmedName,
-      email: String(email).toLowerCase().trim(),
+      email: trimmedEmail,
       phone: trimmedPhone,
       guardianPhone: trimmedGuardianPhone,
       password: hashedPassword,
@@ -101,15 +188,65 @@ const signIn = async (req, res) => {
         .json({ message: "Email or phone and password are required" });
     }
 
+    if (typeof identifier !== "string" || typeof password !== "string") {
+      return res
+        .status(400)
+        .json({ message: "Email or phone and password are required" });
+    }
+
+    const passwordError = getPasswordStringError(
+      password,
+      "Email or phone and password are required"
+    );
+    if (passwordError) {
+      return res.status(400).json({ message: passwordError });
+    }
+
     const id = String(identifier).trim();
+    if (id.length > MAX_EMAIL_LENGTH && id.includes("@")) {
+      return res.status(400).json({ message: "Invalid email/phone or password" });
+    }
+
+    const normalizedId = normalizeIdentifier(id);
+    const ip = getClientIp(req);
+    const idKey = `signin:id:${normalizedId}`;
+    const ipKey = `signin:ip:${ip}`;
+
+    const [idLimit, ipLimit] = await Promise.all([peek(idKey), peek(ipKey)]);
+    const limited = idLimit.count >= SIGNIN_ID_LIMIT || ipLimit.count >= SIGNIN_IP_LIMIT;
+    if (limited) {
+      const retryAfterSec = Math.max(idLimit.retryAfterSec, ipLimit.retryAfterSec, 1);
+      res.set("Retry-After", String(retryAfterSec));
+      return res.status(429).json({
+        message: "Too many attempts. Please try again later.",
+        code: "RATE_LIMITED",
+        retryAfterSec,
+      });
+    }
+
     const query = id.includes("@")
       ? { email: id.toLowerCase() }
       : { phone: id };
 
     const user = await User.findOne(query).select("+password");
-    const isMatch = user ? await bcrypt.compare(password, user.password) : false;
+    const passwordHash = user ? user.password : DUMMY_PASSWORD_HASH;
+    const isMatch = await bcrypt.compare(password, passwordHash);
 
-    if (!isMatch) {
+    if (!user || !isMatch) {
+      const [idHit, ipHit] = await Promise.all([
+        hit(idKey, SIGNIN_WINDOW_SEC),
+        hit(ipKey, SIGNIN_WINDOW_SEC),
+      ]);
+      // If this failure reached the limit, respond 429 with the same shape.
+      if (idHit.count >= SIGNIN_ID_LIMIT || ipHit.count >= SIGNIN_IP_LIMIT) {
+        const retryAfterSec = Math.max(idHit.retryAfterSec, ipHit.retryAfterSec, 1);
+        res.set("Retry-After", String(retryAfterSec));
+        return res.status(429).json({
+          message: "Too many attempts. Please try again later.",
+          code: "RATE_LIMITED",
+          retryAfterSec,
+        });
+      }
       return res.status(401).json({ message: "Invalid email/phone or password" });
     }
 
@@ -118,11 +255,9 @@ const signIn = async (req, res) => {
       return res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
     }
 
-    const token = jwt.sign(
-      { id: user._id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
-    );
+    await reset(idKey);
+
+    const token = buildToken(user);
 
     res.json({
       message: "Signed in successfully",
@@ -260,6 +395,13 @@ const updatePassword = async (req, res) => {
         .json({ message: "Current password and new password are required" });
     }
 
+    if (
+      Buffer.byteLength(currentPassword, "utf8") > MAX_PASSWORD_BYTES ||
+      Buffer.byteLength(newPassword, "utf8") > MAX_PASSWORD_BYTES
+    ) {
+      return res.status(400).json({ message: "Password is too long" });
+    }
+
     if (newPassword.length < MIN_PASSWORD_LENGTH) {
       return res
         .status(400)
@@ -279,14 +421,33 @@ const updatePassword = async (req, res) => {
 
     const isMatch = await bcrypt.compare(currentPassword, user.password);
     if (!isMatch) {
+      const key = `pwd:${user._id}`;
+      const failed = await hit(key, PASSWORD_WINDOW_SEC);
+      if (failed.count > PASSWORD_USER_LIMIT) {
+        res.set("Retry-After", String(failed.retryAfterSec));
+        return res.status(429).json({
+          message: "Too many attempts. Please try again later.",
+          code: "RATE_LIMITED",
+          retryAfterSec: failed.retryAfterSec,
+        });
+      }
       return res.status(400).json({ message: "Current password is incorrect" });
     }
 
-    user.password = await bcrypt.hash(newPassword, 10);
-    user.mustChangePassword = false;
-    await user.save();
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const updated = await User.findByIdAndUpdate(
+      user._id,
+      {
+        $set: { password: hashedPassword, mustChangePassword: false },
+        $inc: { tokenVersion: 1 },
+      },
+      { returnDocument: "after" }
+    );
 
-    res.json({ message: "Password updated", user: userDto(user) });
+    await reset(`pwd:${user._id}`);
+
+    const token = buildToken(updated);
+    res.json({ message: "Password updated", user: userDto(updated), token });
   } catch (error) {
     console.error("Update password error:", error);
     res.status(500).json({ message: "Something went wrong" });

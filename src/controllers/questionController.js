@@ -1,4 +1,4 @@
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 const Exam = require("../models/Exam");
 const Question = require("../models/Question");
 const Attempt = require("../models/Attempt");
@@ -7,7 +7,7 @@ const { isObjectId, toFiniteNumber } = require("../utils/validators");
 const LOCKED_CREATE_DELETE_MESSAGE =
   "This exam already has student attempts, questions cannot be added or removed";
 const LOCKED_UPDATE_MESSAGE =
-  "This exam already has student attempts, correct answer, marks and options cannot be changed";
+  "This exam already has student attempts, correct answer, marks and the number of options cannot be changed";
 
 const lockedResponse = (res, message) =>
   res.status(409).json({ message, code: "EXAM_LOCKED" });
@@ -279,3 +279,5 @@ module.exports = {
   updateQuestion,
   deleteQuestion,
 };
+
+

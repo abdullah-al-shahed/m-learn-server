@@ -1,4 +1,4 @@
-require("dotenv").config();
+﻿require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -6,33 +6,58 @@ const crypto = require("crypto");
 const connectDB = require("./config/db");
 const { finalizeExpiredAttempts } = require("./utils/attemptFinalize");
 
+if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+  throw new Error("JWT_SECRET is required in production");
+}
+if (process.env.JWT_SECRET && process.env.JWT_SECRET.length < 32) {
+  console.warn("WARNING: JWT_SECRET is shorter than 32 characters. Use a longer secret.");
+}
+
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
+const normalizeOrigin = (origin) =>
+  String(origin || "")
+    .trim()
+    .replace(/\/$/, "")
+    .toLowerCase();
+
 const parseOrigins = (value) =>
   String(value || "")
     .split(",")
-    .map((origin) => origin.trim())
+    .map((origin) => normalizeOrigin(origin))
     .filter(Boolean);
 
 const configuredOrigins = parseOrigins(process.env.CORS_ORIGINS);
-if (process.env.NODE_ENV === "production" && configuredOrigins.length === 0) {
+const configuredOriginSet = new Set(configuredOrigins);
+
+if (process.env.NODE_ENV === "production" && configuredOriginSet.size === 0) {
   console.warn(
-    "WARNING: CORS_ORIGINS is not set in production. Allowing requests from all origins."
+    "WARNING: CORS_ORIGINS is not set in production. Browser cross-origin requests are blocked until CORS_ORIGINS is set to the exact client origin(s) (comma-separated, no trailing slash). Requests with no Origin header are still allowed."
   );
 }
-const corsOptions = configuredOrigins.length
-  ? {
-      origin(origin, callback) {
-        // Allow non-browser clients (no Origin header) and configured browser origins
-        if (!origin || configuredOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-        return callback(null, false);
-      },
+
+const corsOptions = {
+  origin(origin, callback) {
+    // Allow non-browser clients (no Origin header).
+    if (!origin) return callback(null, true);
+
+    const normalized = normalizeOrigin(origin);
+
+    if (configuredOriginSet.size > 0) {
+      return callback(null, configuredOriginSet.has(normalized));
     }
-  : undefined;
+
+    // Outside production keep permissive behaviour for local/dev use.
+    if (process.env.NODE_ENV !== "production") {
+      return callback(null, true);
+    }
+
+    // Production without configured origins: reject browser origins.
+    return callback(null, false);
+  },
+};
 
 const safeEqual = (a, b) => {
   const left = Buffer.from(String(a));
